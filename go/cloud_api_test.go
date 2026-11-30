@@ -14,6 +14,42 @@ import (
 	"testing"
 )
 
+func TestModelReportRequiresDstackEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields map[string]any
+		valid  bool
+	}{
+		{"dstack", map[string]any{"dstack_attestation": "aa"}, true},
+		{"deprecated fields ignored", map[string]any{"dstack_attestation": "aa", "intel_quote": map[string]any{}, "event_log": 0}, true},
+		{"legacy only", map[string]any{"intel_quote": "aa", "event_log": []any{}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				report := tc.fields
+				report["request_nonce"] = r.URL.Query().Get("nonce")
+				report["signing_algo"] = "ed25519"
+				report["signing_address"] = strings.Repeat("22", 32)
+				report["info"] = map[string]any{"tcb_info": map[string]string{"app_compose": "{}"}}
+				json.NewEncoder(w).Encode(map[string]any{"model_attestations": []any{report}})
+			}))
+			defer server.Close()
+			client, err := NewAttestationClient(ClientOptions{BaseURL: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reports, err := client.FetchModelAttestations(t.Context(), "model", FetchOptions{})
+			if tc.valid {
+				if err != nil || len(reports.Attestations) != 1 || reports.Attestations[0].DstackAttestation != "aa" {
+					t.Fatalf("reports: %+v, err: %v", reports, err)
+				}
+			} else {
+				requireCode(t, err, "api.invalid_response")
+			}
+		})
+	}
+}
+
 func TestSignatureAPIErrorBoundaries(t *testing.T) {
 	for _, tt := range []struct{ body, code string }{
 		{`{"error_code":"pending","message":"Try later"}`, "api.completion_signature_unavailable"},

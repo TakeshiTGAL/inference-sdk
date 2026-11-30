@@ -1,5 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { SigningKey, computeAddress } from 'ethers';
 import {
   ApiError,
@@ -10,6 +12,9 @@ import type { MeasuredDeployment, TdxQuoteVerifier } from '../src';
 import type { VerifiedTdxQuote } from '../src/types/verification';
 import {
   appCompose,
+  modelEnvelope,
+  readyEvent,
+  sha256,
   createDeferred,
   createModelAttestation,
   createModelQuote,
@@ -94,6 +99,20 @@ describe('model attestation verification', () => {
     expect(result.deployment).toEqual({ appCompose, runtimeMeasurements: {} });
   });
 
+  test('requires an SNP policy for an AMD model report', async () => {
+    const evidence = readFileSync(resolve(__dirname, 'fixtures/milan.scale'));
+    await expect(
+      verifyModelAttestation({
+        attestation: createModelAttestation({
+          dstackAttestation: evidence.toString('hex'),
+        }),
+        clientBinding: { nonce },
+      }),
+    ).rejects.toMatchObject({
+      failure: { code: 'policy.snp_policy_required' },
+    });
+  });
+
   test('rejects a report whose echoed nonce is not the caller nonce', async () => {
     await expect(
       verifyModelAttestation({
@@ -111,9 +130,8 @@ describe('model attestation verification', () => {
     });
   });
 
-  test('supports serialized event logs for an Ed25519 model signer', async () => {
+  test('verifies the Ed25519 model signer', async () => {
     const ed25519SigningAddress = '66'.repeat(32);
-    const eventLog = createModelAttestation().eventLog;
     const quote = createModelQuote({
       reportData: Buffer.concat([
         Buffer.from(ed25519SigningAddress, 'hex'),
@@ -126,7 +144,6 @@ describe('model attestation verification', () => {
           signingAlgo: 'ed25519',
           signingAddress: ed25519SigningAddress,
         },
-        eventLog: JSON.stringify(eventLog),
       }),
       clientBinding: { nonce },
       verifiers: { tdxQuote: async () => quote },
@@ -220,34 +237,14 @@ describe('model attestation verification', () => {
     });
   });
 
-  test('rejects an event log entry with a missing required field', async () => {
+  test('rejects a malformed dstack envelope', async () => {
     await expect(
       verifyModelAttestation({
-        attestation: createModelAttestation({ eventLog: '[{}]' }),
+        attestation: createModelAttestation({ dstackAttestation: 'ff' }),
         clientBinding: { nonce },
         verifiers: { tdxQuote: tdxQuoteVerifier },
       }),
-    ).rejects.toMatchObject({
-      failure: {
-        code: 'measurement.event_log_invalid',
-        details: { path: 'eventLog[0].digest', reason: 'invalid_type' },
-      },
-    });
-  });
-
-  test('rejects an invalid serialized event log', async () => {
-    await expect(
-      verifyModelAttestation({
-        attestation: createModelAttestation({ eventLog: '[' }),
-        clientBinding: { nonce },
-        verifiers: { tdxQuote: tdxQuoteVerifier },
-      }),
-    ).rejects.toMatchObject({
-      failure: {
-        code: 'measurement.event_log_invalid',
-        details: { path: 'eventLog', reason: 'invalid_json' },
-      },
-    });
+    ).rejects.toMatchObject({ failure: { code: 'quote.verification_failed' } });
   });
 
   test('rejects a model report whose padded signer does not match', async () => {
@@ -260,7 +257,9 @@ describe('model attestation verification', () => {
 
     await expect(
       verifyModelAttestation({
-        attestation: createModelAttestation(),
+        attestation: createModelAttestation({
+          dstackAttestation: modelEnvelope('aa', quote.reportData),
+        }),
         clientBinding: { nonce },
         verifiers: { tdxQuote: async () => quote },
       }),
@@ -312,7 +311,9 @@ describe('model attestation verification', () => {
   test('rejects a structurally malformed Intel quote without suggesting retry', async () => {
     await expect(
       verifyModelAttestation({
-        attestation: createModelAttestation({ intelQuote: '00' }),
+        attestation: createModelAttestation({
+          dstackAttestation: modelEnvelope('00', createModelQuote().reportData),
+        }),
         clientBinding: { nonce },
       }),
     ).rejects.toMatchObject({
@@ -379,15 +380,11 @@ describe('model attestation verification', () => {
     await expect(
       verifyModelAttestation({
         attestation: createModelAttestation({
-          eventLog: [
-            {
-              digest: 'ff'.repeat(48),
-              event_type: 0,
-              event: 'compose-hash',
-              event_payload: 'beef',
-              imr: 3,
-            },
-          ],
+          dstackAttestation: modelEnvelope(
+            'aa',
+            createModelQuote().reportData,
+            [{ event: 'changed', event_payload: '' }, readyEvent],
+          ),
         }),
         clientBinding: { nonce },
         verifiers: { tdxQuote: tdxQuoteVerifier },
@@ -485,7 +482,11 @@ describe('model attestation verification', () => {
       const cpu = createDeferred<VerifiedTdxQuote>();
       const gpu = createDeferred<void>();
       const deploymentChecked = createDeferred<void>();
-      const tdxQuote = jest.fn(() => cpu.promise);
+      const cpuStarted = createDeferred<void>();
+      const tdxQuote = jest.fn(() => {
+        cpuStarted.resolve();
+        return cpu.promise;
+      });
       const gpuEvidence = jest.fn(() => gpu.promise);
       const deployment = jest.fn(() => deploymentChecked.resolve());
       const verification = verifyModelAttestation({
@@ -496,6 +497,7 @@ describe('model attestation verification', () => {
         verifiers: { tdxQuote, deployment, gpuEvidence },
       });
 
+      await cpuStarted.promise;
       expect(tdxQuote).toHaveBeenCalledTimes(1);
       expect(gpuEvidence).toHaveBeenCalledTimes(1);
       expect(deployment).not.toHaveBeenCalled();
@@ -798,9 +800,14 @@ describe('model attestation verification', () => {
   });
 
   test('passes raw measured configuration to a deployment verifier', async () => {
-    const osImageEvent = createRuntimeEvent('os-image-hash', 'cafe');
-    const composeEvent = createRuntimeEvent('compose-hash', 'beef');
-    const quote = createQuoteForEventLog([osImageEvent, composeEvent]);
+    const osImageEvent = createRuntimeEvent('os-image-hash', 'ca'.repeat(32));
+    const composeEvent = createRuntimeEvent(
+      'compose-hash',
+      sha256(appCompose).toString('hex'),
+    );
+    const ready = createRuntimeEvent(readyEvent.event, '');
+    const events = [osImageEvent, composeEvent, ready];
+    const quote = createQuoteForEventLog(events);
     const verifiedDeployments: MeasuredDeployment[] = [];
 
     async function verifyDeployment(
@@ -811,7 +818,7 @@ describe('model attestation verification', () => {
 
     const result = await verifyModelAttestation({
       attestation: createModelAttestation({
-        eventLog: [osImageEvent, composeEvent],
+        dstackAttestation: modelEnvelope('aa', quote.reportData, events),
       }),
       clientBinding: { nonce },
       verifiers: { tdxQuote: async () => quote, deployment: verifyDeployment },
@@ -821,8 +828,8 @@ describe('model attestation verification', () => {
       {
         appCompose,
         runtimeMeasurements: {
-          osImageHash: 'cafe',
-          composeHash: 'beef',
+          osImageHash: 'ca'.repeat(32),
+          composeHash: sha256(appCompose).toString('hex'),
         },
       },
     ]);

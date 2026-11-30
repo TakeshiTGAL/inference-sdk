@@ -123,8 +123,6 @@ class CloudAttestationSchema(ApiSchema):
     request_nonce: StrictStr
     signing_algo: Literal['ecdsa', 'ed25519']
     signing_address: StrictStr
-    intel_quote: StrictStr
-    event_log: StrictStr | list[Any]
     tls_cert_fingerprint: StrictStr | None = None
 
 
@@ -153,6 +151,7 @@ class ComposeManagerAttestationSchema(ApiSchema):
 
 
 class CloudModelAttestationSchema(CloudAttestationSchema):
+    dstack_attestation: StrictStr = Field(min_length=1)
     info: CloudInfoSchema
     report_data: StrictStr | None = None
     nvidia_payload: StrictStr | None = None
@@ -161,6 +160,8 @@ class CloudModelAttestationSchema(CloudAttestationSchema):
 
 
 class CloudGatewayAttestationSchema(CloudAttestationSchema):
+    intel_quote: StrictStr
+    event_log: StrictStr | list[Any]
     info: CloudInfoSchema
     report_data: StrictStr
 

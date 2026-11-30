@@ -10,7 +10,7 @@ export type SigningIdentity = {
 /** dstack event log as returned by the attestation endpoint. */
 export type AttestationEventLog = string | readonly unknown[];
 
-/** Shared raw evidence consumed by model and gateway verification. */
+/** Raw Intel evidence for Gateway verification. */
 export type AttestationEvidence = {
   nonce: string;
   signer: SigningIdentity;

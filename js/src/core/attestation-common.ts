@@ -29,7 +29,7 @@ type VerifyReportDataBindingParams = {
 
 /**
  * Reject an inconsistent wire report early. This JSON field is untrusted;
- * freshness is established only when the Intel-signed report data contains the
+ * freshness is established only when the hardware-signed report data contains the
  * same caller nonce.
  */
 export function verifyReportedNonce({

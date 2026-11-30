@@ -446,6 +446,23 @@ async def test_model_helper_requests_fresh_evidence_and_preserves_report_order(
         assert headers['x-no-aliasing'] == 'true'
 
 
+def test_model_reports_require_dstack_evidence_and_ignore_legacy_intel_fields():
+    common = cloud_attestation('11' * 32)
+    legacy = {key: common.pop(key) for key in ('intel_quote', 'event_log')}
+    encoded = common.pop('dstack_attestation')
+
+    def decode(**fields):
+        return cloud_api._decode_model_attestation_report(
+            {'model_attestations': [{**common, **fields}]}
+        )
+
+    (model,) = decode(dstack_attestation=encoded)
+    assert model.dstack_attestation == encoded
+    assert decode(dstack_attestation=encoded, intel_quote={}, event_log=0) == (model,)
+    with pytest.raises(ApiError):
+        decode(**legacy)
+
+
 def test_model_selection_matches_equivalent_hex_signer_formats() -> None:
     verified = verified_model_attestation_for_signer(
         SigningIdentity(

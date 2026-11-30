@@ -83,7 +83,7 @@ const result = await client.verify(model);
 console.log('Gateway TCB status:', result.gateway.tcbStatus);
 for (const attestation of result.models) {
   console.log('Model TCB status:', attestation.tcbStatus);
-  console.log('Intel quote:', attestation.report.intelQuote);
+  console.log('Model evidence:', attestation.report.dstackAttestation);
 }
 
 // Later, send the user's message using the same client and model.

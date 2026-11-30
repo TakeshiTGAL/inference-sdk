@@ -37,7 +37,7 @@ export function sha384(value: Uint8Array): Buffer {
 export function createGatewayTlsQuote(
   overrides: Partial<VerifiedTdxQuote> = {},
 ): VerifiedTdxQuote {
-  const runtimeDigest = Buffer.alloc(48);
+  const runtimeDigest = readyDigest;
   const rtmr3 = sha384(Buffer.concat([Buffer.alloc(48), runtimeDigest]));
   const reportData = Buffer.concat([
     sha256(
@@ -79,23 +79,56 @@ export function createModelQuote(
   });
 }
 
+export const readyEvent = { event: 'system-ready', event_payload: '' };
+export const readyDigest = sha384(
+  Buffer.concat([Buffer.from([1, 0, 0, 8]), Buffer.from(':system-ready:')]),
+);
+export const gatewayEventLog = [
+  { digest: readyDigest.toString('hex'), imr: 3 },
+];
+
+export function modelEnvelope(
+  quote: string,
+  reportData: Uint8Array,
+  events = [readyEvent],
+): string {
+  function compact(n: number) {
+    if (n < 64) return Buffer.from([n << 2]);
+    const bytes = Buffer.alloc(2);
+    bytes.writeUInt16LE((n << 2) | 1);
+    return bytes;
+  }
+  function bytes(value: Buffer) {
+    return Buffer.concat([compact(value.length), value]);
+  }
+  return Buffer.concat([
+    Buffer.from([0, 0]),
+    bytes(Buffer.from(quote, 'hex')),
+    Buffer.from([0]),
+    compact(events.length),
+    ...events.flatMap((e) => [
+      bytes(Buffer.from(e.event)),
+      bytes(Buffer.from(e.event_payload, 'hex')),
+    ]),
+    reportData,
+    Buffer.from([0]),
+  ]).toString('hex');
+}
+
 export function createModelAttestation(
   overrides: Partial<ModelAttestation> = {},
 ): ModelAttestation {
+  const signer = overrides.signer ?? { signingAlgo: 'ecdsa', signingAddress };
+  const address = Buffer.alloc(32);
+  Buffer.from(signer.signingAddress.replace(/^0x/, ''), 'hex').copy(address);
   return {
     nonce,
-    signer: { signingAlgo: 'ecdsa', signingAddress },
-    intelQuote: 'aa',
-    eventLog: [
-      {
-        digest: '00'.repeat(48),
-        event_type: 0,
-        event: 'compose-hash',
-        event_payload: 'beef',
-        imr: 3,
-      },
-    ],
+    signer,
     appCompose,
+    dstackAttestation: modelEnvelope(
+      'aa',
+      Buffer.concat([address, Buffer.from(nonce, 'hex')]),
+    ),
     ...overrides,
   };
 }

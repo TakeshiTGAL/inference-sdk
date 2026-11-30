@@ -1,3 +1,4 @@
+import { gatewayEventLog } from './fixtures';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { ethers } from 'ethers';
@@ -90,6 +91,8 @@ async function verifiedGatewayAttestation(
   const quote = gatewayQuoteForSigner(signingAddress);
   return verifyGatewayAttestation({
     attestation: {
+      intelQuote: 'aa',
+      eventLog: gatewayEventLog,
       ...createModelAttestation({
         signer: { signingAlgo, signingAddress },
       }),

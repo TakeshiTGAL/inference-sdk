@@ -524,7 +524,8 @@ Returns `VerifiedImageProvenance`.
 |  | `intel_quote` | `str` | Intel TDX quote. |
 |  | `event_log` | `AttestationEventLog` | Input used to replay RTMR3 measurements. |
 |  | `app_compose` | `str` | Measured compose configuration text. |
-| `ModelAttestation` | `reported_quote_data` | `str \| None` | Optional report-data copy cross-checked against the authenticated quote. |
+| `ModelAttestation` | `dstack_attestation` | `str` | Required Intel TDX or AMD SEV-SNP model evidence. The model also carries its nonce, signer and app compose. |
+|  | `reported_quote_data` | `str \| None` | Optional report-data copy cross-checked against the authenticated quote. |
 |  | `nvidia_payload` | `str \| None` | Optional GPU evidence payload. |
 |  | `signing_public_key` | `str \| None` | Reported hexadecimal public key, checked against the quote-bound signer during verification. |
 | `GatewayAttestation` | `spki_fingerprint` | `str \| None` | TLS fingerprint returned when the fetch requested it. Its presence selects TLS-bound Gateway verification. |
@@ -544,6 +545,7 @@ Returns `VerifiedImageProvenance`.
 | --- | --- | --- | --- |
 | `AttestationPolicy` | `accepted_tcb_statuses` | default accepted statuses | Optional accepted TCB statuses. The default accepts `UpToDate`, `OutOfDate`, and `TDRelaunchAdvised`. |
 | `ModelAttestationPolicy` | `accepted_tcb_statuses` | default accepted statuses | Inherited TCB policy. |
+|  | `snp` | `None` | [SNP reference policy](../../README.md#amd-model-verification), required for AMD models. |
 |  | `gpu_evidence` | `'if-present'` | Requires GPU evidence only when set to `'required'`. |
 | `AttestationVerifiers` | `tdx_quote` | built in | Optional replacement for the Intel DCAP quote verifier. |
 |  | `deployment` | absent | Optional deployment-acceptance verifier. |
@@ -579,7 +581,7 @@ source. See the
 |  | `report_data` | `bytes` | Authenticated quote report data. |
 |  | `mr_config_id` | `bytes` | Authenticated quote MRCONFIGID. |
 |  | `rt_mr3` | `bytes` | Authenticated quote RTMR3. |
-| `MeasuredDeployment` | `app_compose` | `str` | Configuration text bound to MRCONFIGID. |
+| `MeasuredDeployment` | `app_compose` | `str` | Configuration text authenticated by the hardware report. |
 |  | `runtime_measurements` | `RuntimeMeasurements` | Measurements derived from the verified event log. |
 | `RuntimeMeasurements` | `os_image_hash` | `str \| None` | Optional measured OS image hash. |
 |  | `compose_hash` | `str \| None` | Optional measured compose hash. |

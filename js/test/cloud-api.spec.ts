@@ -1,3 +1,4 @@
+import { decodeModelAttestationReport } from '../src/boundaries/cloud-api';
 import { createServer } from 'node:http';
 import type {
   AttestationClientOptions,
@@ -6,6 +7,7 @@ import type {
 } from '../src';
 import {
   AttestationClient,
+  ApiError,
   findModelAttestationForSignature,
   findModelAttestationsForSignature,
   InferenceClient,
@@ -78,6 +80,7 @@ function cloudAttestation(
     request_nonce: requestNonce,
     signing_algo: 'ecdsa',
     signing_address: signingAddress,
+    dstack_attestation: 'aa',
     intel_quote: 'aa',
     event_log: [],
     info: { tcb_info: { app_compose: '{}' } },
@@ -94,6 +97,19 @@ function modelReport(
 ) {
   return { model_attestations: attestations };
 }
+
+test('model reports require dstack evidence and ignore legacy Intel fields', () => {
+  const { intel_quote, event_log, dstack_attestation, ...common } =
+    cloudAttestation('11'.repeat(32));
+  const decode = (value: object) =>
+    decodeModelAttestationReport({ model_attestations: [value] });
+  const [model] = decode({ ...common, dstack_attestation });
+  expect(model.dstackAttestation).toBe(dstack_attestation);
+  expect(
+    decode({ ...common, dstack_attestation, intel_quote: {}, event_log: 0 }),
+  ).toEqual([model]);
+  expect(() => decode({ ...common, intel_quote, event_log })).toThrow(ApiError);
+});
 
 function gatewayReport(
   requestNonce: string,

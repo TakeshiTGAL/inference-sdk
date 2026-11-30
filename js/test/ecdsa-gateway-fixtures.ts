@@ -1,3 +1,4 @@
+import { modelEnvelope, readyDigest } from './fixtures';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -23,7 +24,7 @@ const modelKey = new ethers.Wallet(
 export const modelPublicKey = modelKey.signingKey.publicKey.slice(4);
 const eventLog = [
   {
-    digest: '00'.repeat(48),
+    digest: readyDigest.toString('hex'),
     imr: 3,
     event_type: 0,
     event: 'compose-hash',
@@ -102,7 +103,9 @@ export function createEcdsaGateway({
     readonly includeModelKey: boolean;
     readonly replica?: number;
   }): Record<string, unknown> {
-    const quoteId = `${signer.address}:${nonce}:${replica}`;
+    const quoteId = Buffer.from(
+      `${signer.address}:${nonce}:${replica}`,
+    ).toString('hex');
     const quote = quoteForSigner({ nonce, signerAddress: signer.address });
     quotes.set(quoteId, quote);
     return {
@@ -110,6 +113,7 @@ export function createEcdsaGateway({
       signing_algo: 'ecdsa',
       signing_address: signer.address,
       ...(includeModelKey ? { signing_public_key: modelPublicKey } : {}),
+      dstack_attestation: modelEnvelope(quoteId, quote.reportData),
       intel_quote: quoteId,
       event_log: eventLog,
       info: { tcb_info: { app_compose: appCompose } },

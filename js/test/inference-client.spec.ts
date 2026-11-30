@@ -22,7 +22,6 @@ import {
   createSignatureFetch,
   createTestGateway,
   encryptE2eeText,
-  eventLog,
   inferenceClientOptions,
   jsonResponse,
   keyHex,
@@ -1339,8 +1338,6 @@ describe('inference client', () => {
     for (const attestation of [result.gateway, ...result.models]) {
       expect(attestation.report).toMatchObject({
         signer: attestation.signer,
-        intelQuote: `${attestation.signer.signingAddress}:${attestation.report.nonce}`,
-        eventLog,
         appCompose: attestation.deployment.appCompose,
       });
     }
@@ -1383,8 +1380,8 @@ describe('inference client', () => {
       });
       const preflight = await client.verify(model);
       expect(preflight.models).toHaveLength(2);
-      expect(preflight.models[0].report.intelQuote).not.toBe(
-        preflight.models[1].report.intelQuote,
+      expect(preflight.models[0].report.dstackAttestation).not.toBe(
+        preflight.models[1].report.dstackAttestation,
       );
       expect(deploymentPolicy).toHaveBeenCalledTimes(2);
 
@@ -1462,7 +1459,10 @@ describe('inference client', () => {
         modelVerification: {
           verifiers: {
             tdxQuote: async (quote) => {
-              if (failure === 'quote' && quote.endsWith(':replica-2'))
+              if (
+                failure === 'quote' &&
+                Buffer.from(quote, 'hex').toString().endsWith(':replica-2')
+              )
                 throw new Error('second quote rejected');
               return gateway.tdxQuoteVerifier(quote);
             },

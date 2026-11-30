@@ -238,8 +238,15 @@ type GatewayAttestation struct {
 	AttestationEvidence
 	SPKIFingerprint string
 }
+type ModelEvidence struct {
+	Nonce             string
+	Signer            SigningIdentity
+	AppCompose        string
+	ReportedQuoteData string
+	DstackAttestation string
+}
 type ModelAttestation struct {
-	AttestationEvidence
+	ModelEvidence
 	ComposeManagerAttestation *ComposeManagerAttestation
 	SigningPublicKey          string
 	NvidiaPayload             *string
@@ -312,6 +319,7 @@ type MeasuredDeployment struct {
 }
 
 type AttestationPolicy struct {
+	SNP                 *SNPPolicy
 	AcceptedTCBStatuses []string
 	RequireGPUEvidence  bool
 }
@@ -425,6 +433,8 @@ the corresponding cache. Verify responses before `ResponseTTL` expires;
 `ClearResponseCache()` discards retained responses.
 
 ## Attestation verification
+
+Model reports require `DstackAttestation` for Intel TDX and AMD SEV-SNP. Set `ModelVerification.Policy.SNP` to the [SNP reference policy](../../README.md#amd-model-verification) for AMD models.
 
 All returned model reports must pass verification. Configure `AcceptedTCBStatuses`
 to select accepted TCB states and `RequireGPUEvidence` to require GPU evidence.

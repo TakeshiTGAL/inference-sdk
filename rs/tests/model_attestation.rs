@@ -2,7 +2,7 @@ mod support;
 
 use async_trait::async_trait;
 use nearai_inference_sdk::{
-    verify_model_attestation, AttestationEventLog, DeploymentProvenanceStatus, DeploymentVerifier,
+    verify_model_attestation, DeploymentProvenanceStatus, DeploymentVerifier,
     GpuEvidenceRequirement, GpuEvidenceStatus, GpuEvidenceVerifier, MeasuredDeployment,
     ModelAttestationPolicy, ModelAttestationVerifiers, ModelClientBinding, SigningAlgo, TcbStatus,
     VerificationError,
@@ -57,6 +57,17 @@ async fn accepts_missing_gpu_evidence() {
         verified.evidence.deployment_provenance,
         DeploymentProvenanceStatus::NotChecked
     );
+}
+
+#[tokio::test]
+async fn amd_model_requires_snp_policy() {
+    let mut model = model_attestation(None);
+    model.evidence.dstack_attestation =
+        hex::encode(include_bytes!("../src/dstack/fixtures/milan.scale"));
+    let error = verify_model_attestation(&model, &client_binding(), None, Default::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "policy.snp_policy_required");
 }
 
 #[tokio::test]
@@ -130,10 +141,13 @@ async fn enforces_the_model_tcb_policy() {
 
 #[tokio::test]
 async fn rejects_tls_bound_report_data_for_cloud_model_evidence() {
-    let tdx_quote = FixtureTdxQuoteVerifier(gateway_tls_quote(TcbStatus::UpToDate));
+    let quote = gateway_tls_quote(TcbStatus::UpToDate);
+    let envelope = support::ready_envelope(&[0xaa], &quote.report_data);
+    let tdx_quote = FixtureTdxQuoteVerifier(quote);
     let mut attestation = model_attestation(None);
     let client_binding = client_binding();
     attestation.reported_quote_data = None;
+    attestation.evidence.dstack_attestation = envelope;
 
     let error = verify_model_attestation(
         &attestation,
@@ -189,6 +203,7 @@ async fn enforces_required_gpu_policy() {
     let policy = ModelAttestationPolicy {
         accepted_tcb_statuses: None,
         gpu_evidence: GpuEvidenceRequirement::Required,
+        ..Default::default()
     };
 
     let error = verify_model_attestation(
@@ -319,16 +334,7 @@ async fn rejects_unbound_evidence_before_running_deployment_policy() {
         ),
         ("short rtmr", "measurement.rtmr3_mismatch", "wrong_length"),
         ("no rtmr events", "measurement.rtmr3_mismatch", "no_events"),
-        (
-            "invalid event JSON",
-            "measurement.event_log_invalid",
-            "invalid_json",
-        ),
-        (
-            "missing event digest",
-            "measurement.event_log_invalid",
-            "invalid_type",
-        ),
+        ("invalid envelope", "quote.verification_failed", ""),
         (
             "compose hash",
             "measurement.app_compose_mrconfigid_mismatch",
@@ -367,18 +373,18 @@ async fn rejects_unbound_evidence_before_running_deployment_policy() {
                 quote.rt_mr3.pop();
             }
             "no rtmr events" => {
-                model_attestation.evidence.event_log = AttestationEventLog::Entries(vec![])
+                model_attestation.evidence.dstack_attestation =
+                    support::model_envelope(&[0xaa], &quote.report_data, vec![])
             }
-            "invalid event JSON" => {
-                model_attestation.evidence.event_log = AttestationEventLog::Json("[".into())
-            }
-            "missing event digest" => {
-                model_attestation.evidence.event_log = AttestationEventLog::Json("[{}]".into())
-            }
+            "invalid envelope" => model_attestation.evidence.dstack_attestation = "ff".into(),
             "compose hash" => quote.mr_config_id[1] ^= 1,
             "short mrconfigid" => quote.mr_config_id.truncate(32),
-            "mrconfigid version" => quote.mr_config_id[0] = 2,
+            "mrconfigid version" => quote.mr_config_id[0] = 99,
             _ => unreachable!(),
+        }
+        if matches!(case, "quoted nonce" | "quoted signer" | "signer padding") {
+            model_attestation.evidence.dstack_attestation =
+                support::ready_envelope(&[0xaa], &quote.report_data);
         }
         let tdx_quote = FixtureTdxQuoteVerifier(quote);
         let error = verify_model_attestation(
@@ -409,65 +415,46 @@ async fn rejects_unbound_evidence_before_running_deployment_policy() {
 
 #[tokio::test]
 async fn authenticates_runtime_metadata_by_recomputing_event_payload_hashes() {
-    let mut replayed = vec![0; 48];
-    let mut entries = vec![];
-    for (event, payload) in [("os-image-hash", "aabb"), ("compose-hash", "ccdd")] {
-        let mut measured = 0x0800_0001_u32.to_le_bytes().to_vec();
-        measured.extend_from_slice(format!(":{event}:").as_bytes());
-        measured.extend_from_slice(&hex::decode(payload).unwrap());
-        let digest = sha2::Sha384::digest(measured);
-        let mut extended = replayed;
-        extended.extend_from_slice(&digest);
-        replayed = sha2::Sha384::digest(extended).to_vec();
-        entries.push(serde_json::json!({"imr": 3, "event_type": 0x0800_0001_u32,
-            "event": event, "event_payload": payload, "digest": hex::encode(digest)}));
-    }
-    entries.push(serde_json::json!({"imr": 2, "event_type": 0x0800_0001_u32,
-        "event": "os-image-hash", "event_payload": "ffff", "digest": ""}));
+    let compose = sha2::Sha256::digest(APP_COMPOSE.as_bytes()).to_vec();
+    let mut events = vec![
+        ("os-image-hash", vec![0xab; 32]),
+        ("compose-hash", compose.clone()),
+        ("system-ready", vec![]),
+    ];
     let mut quote = model_quote(TcbStatus::UpToDate);
-    quote.rt_mr3 = replayed;
-    let tdx_quote = FixtureTdxQuoteVerifier(quote);
-    for serialized in [false, true] {
-        for mutation in ["none", "omitted digest", "payload", "digest"] {
-            let mut entries = entries.clone();
-            match mutation {
-                "omitted digest" => entries[0]["digest"] = "".into(),
-                "payload" => entries[0]["event_payload"] = "eeee".into(),
-                "digest" => entries[0]["digest"] = "00".repeat(48).into(),
-                _ => {}
-            }
-            let mut model_attestation = model_attestation(None);
-            model_attestation.evidence.event_log = if serialized {
-                AttestationEventLog::Json(serde_json::to_string(&entries).unwrap())
-            } else {
-                AttestationEventLog::Entries(entries)
-            };
-            let result = verify_model_attestation(
-                &model_attestation,
-                &client_binding(),
-                None,
-                ModelAttestationVerifiers {
-                    tdx_quote: Some(&tdx_quote),
-                    ..Default::default()
-                },
-            )
-            .await;
-            if mutation == "none" || mutation == "omitted digest" {
-                let measurements = result.unwrap().evidence.deployment.runtime_measurements;
-                assert_eq!(measurements.os_image_hash.as_deref(), Some("aabb"));
-                assert_eq!(measurements.compose_hash.as_deref(), Some("ccdd"));
-            } else {
-                assert!(
-                    matches!(
-                        result,
-                        Err(VerificationError::EventLogInvalid {
-                            reason: "digest_mismatch",
-                            ..
-                        })
-                    ),
-                    "{mutation}, serialized={serialized}"
-                );
-            }
+    let mut replay = vec![0; 48];
+    for (name, data) in &events {
+        let preimage = [&[1u8, 0, 0, 8][..], b":", name.as_bytes(), b":", data].concat();
+        replay = sha2::Sha384::digest(
+            [replay.as_slice(), sha2::Sha384::digest(preimage).as_slice()].concat(),
+        )
+        .to_vec();
+    }
+    quote.rt_mr3 = replay;
+    let verifier = FixtureTdxQuoteVerifier(quote.clone());
+    for tampered in [false, true] {
+        if tampered {
+            events[0].1[0] ^= 1;
+        }
+        let mut model = model_attestation(None);
+        model.evidence.dstack_attestation =
+            support::model_envelope(&[0xaa], &quote.report_data, events.clone());
+        let result = verify_model_attestation(
+            &model,
+            &client_binding(),
+            None,
+            ModelAttestationVerifiers {
+                tdx_quote: Some(&verifier),
+                ..Default::default()
+            },
+        )
+        .await;
+        if tampered {
+            assert!(result.is_err());
+        } else {
+            let measured = result.unwrap().evidence.deployment.runtime_measurements;
+            assert_eq!(measured.os_image_hash, Some("ab".repeat(32)));
+            assert_eq!(measured.compose_hash, Some(hex::encode(&compose)));
         }
     }
 }
@@ -515,6 +502,8 @@ async fn binds_normalized_public_keys_to_both_attested_signing_algorithms() {
             model_attestation.evidence.signer.signing_algo = algo;
             model_attestation.evidence.signer.signing_address =
                 format!("0X{}", address.to_uppercase());
+            model_attestation.evidence.dstack_attestation =
+                support::ready_envelope(&[0xaa], &quote.report_data);
             model_attestation.reported_quote_data = Some(hex::encode(&quote.report_data));
             model_attestation.signing_public_key = Some(supplied);
             let result = verify_model_attestation(

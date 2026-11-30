@@ -511,7 +511,7 @@ func TestClientDeploymentPoliciesReceiveManagerEvidence(t *testing.T) {
 	f := newFakeCloud(t)
 	f.tee = true
 	fixture := loadManagerFixture(t)
-	f.a.ComposeManagerAttestation = &ComposeManagerAttestation{Actions: fixture.Actions, ActionsHash: fixture.ActionsHash, EventLog: f.a.EventLog}
+	f.a.ComposeManagerAttestation = &ComposeManagerAttestation{Actions: fixture.Actions, ActionsHash: fixture.ActionsHash, EventLog: gatewayEvents()}
 	var calls []string
 	check := func(name string, deployment MeasuredDeployment) {
 		t.Helper()

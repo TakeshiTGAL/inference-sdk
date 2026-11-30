@@ -40,22 +40,38 @@ impl GpuEvidenceVerifier for FixtureGpuVerifier {
     }
 }
 
+pub fn ready_digest() -> Vec<u8> {
+    sha384_bytes([&[1u8, 0, 0, 8][..], b":system-ready:"].concat())
+}
+
+pub fn model_envelope(quote: &[u8], report: &[u8], events: Vec<(&str, Vec<u8>)>) -> String {
+    use parity_scale_codec::Encode;
+    let mut proof = vec![0, 0];
+    (quote, Vec::<u8>::new(), events).encode_to(&mut proof);
+    proof.extend_from_slice(report);
+    "".encode_to(&mut proof);
+    hex::encode(proof)
+}
+
+pub fn ready_envelope(quote: &[u8], report: &[u8]) -> String {
+    model_envelope(quote, report, vec![("system-ready", vec![])])
+}
+
 pub fn model_attestation(nvidia_payload: Option<&str>) -> ModelAttestation {
     let report_data = hex::encode(model_quote(TcbStatus::UpToDate).report_data);
     ModelAttestation {
         signing_public_key: None,
         compose_manager_attestation: None,
-        evidence: AttestationEvidence {
+        evidence: nearai_inference_sdk::ModelEvidence {
             nonce: NONCE.to_owned(),
             signer: SigningIdentity {
                 signing_algo: SigningAlgo::Ecdsa,
                 signing_address: ECDSA_ADDRESS.to_owned(),
             },
-            intel_quote: "fixture".to_owned(),
-            event_log: AttestationEventLog::Entries(vec![serde_json::json!({
-                "digest": "00".repeat(48),
-                "imr": 3,
-            })]),
+            dstack_attestation: ready_envelope(
+                &[0xaa],
+                &model_quote(TcbStatus::UpToDate).report_data,
+            ),
             app_compose: APP_COMPOSE.to_owned(),
         },
         reported_quote_data: Some(report_data),
@@ -75,7 +91,7 @@ pub fn gateway_attestation() -> GatewayAttestation {
             },
             intel_quote: "fixture".to_owned(),
             event_log: AttestationEventLog::Entries(vec![serde_json::json!({
-                "digest": "00".repeat(48),
+                "digest": hex::encode(ready_digest()),
                 "imr": 3,
             })]),
             app_compose: APP_COMPOSE.to_owned(),
@@ -97,7 +113,7 @@ pub fn gateway_attestation_without_tls_binding() -> GatewayAttestation {
             },
             intel_quote: "fixture".to_owned(),
             event_log: AttestationEventLog::Entries(vec![serde_json::json!({
-                "digest": "00".repeat(48),
+                "digest": hex::encode(ready_digest()),
                 "imr": 3,
             })]),
             app_compose: APP_COMPOSE.to_owned(),
@@ -129,7 +145,7 @@ fn quote_with_report_data(
 ) -> TdxQuoteVerificationResult {
     report_data.extend(hex::decode(NONCE).expect("fixture nonce is hexadecimal"));
 
-    let event_digest = vec![0u8; 48];
+    let event_digest = ready_digest();
     let mut rtmr_input = vec![0u8; 48];
     rtmr_input.extend(event_digest);
     let mut mr_config_id = vec![0x01];

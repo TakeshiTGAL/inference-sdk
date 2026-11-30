@@ -1,3 +1,4 @@
+import { gatewayEventLog } from './fixtures';
 import { Buffer } from 'node:buffer';
 import { verifyGatewayAttestation } from '../src';
 import type { GatewayAttestation, MeasuredDeployment } from '../src';
@@ -16,6 +17,8 @@ function createGatewayAttestation(
   const quote = createGatewayTlsQuote();
   return {
     ...createModelAttestation(),
+    intelQuote: 'aa',
+    eventLog: gatewayEventLog,
     reportedQuoteData: Buffer.from(quote.reportData).toString('hex'),
     ...overrides,
     spkiFingerprint: overrides.spkiFingerprint ?? tlsFingerprint,
@@ -56,6 +59,8 @@ describe('gateway attestation verification', () => {
     const result = await verifyGatewayAttestation({
       attestation: {
         ...createModelAttestation(),
+        intelQuote: 'aa',
+        eventLog: gatewayEventLog,
         reportedQuoteData: Buffer.from(quote.reportData).toString('hex'),
       },
       clientBinding: { nonce },

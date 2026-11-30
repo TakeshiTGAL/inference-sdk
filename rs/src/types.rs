@@ -114,7 +114,7 @@ pub enum AttestationEventLog {
     Entries(Vec<Value>),
 }
 
-/// Evidence shared by NEAR model and Gateway attestations.
+/// Intel evidence for the Gateway.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AttestationEvidence {
     pub nonce: String,
@@ -124,13 +124,21 @@ pub struct AttestationEvidence {
     pub app_compose: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelEvidence {
+    pub nonce: String,
+    pub signer: SigningIdentity,
+    pub app_compose: String,
+    pub dstack_attestation: String,
+}
+
 /// Raw model-serving TEE evidence returned through NEAR AI Cloud.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelAttestation {
     /// Optional encryption key; authenticated against the signer during verification.
     pub signing_public_key: Option<String>,
     pub compose_manager_attestation: Option<crate::ComposeManagerAttestation>,
-    pub evidence: AttestationEvidence,
+    pub evidence: ModelEvidence,
     /// Optional server-declared copy of quote report data. An absent value
     /// becomes `None` at the Cloud API response boundary.
     pub reported_quote_data: Option<String>,
@@ -206,7 +214,7 @@ pub trait GpuEvidenceVerifier: Send + Sync {
 }
 
 /// A caller-owned deployment-provenance verifier. It receives measurements
-/// that have already been authenticated by the Intel quote.
+/// that have already been authenticated by the hardware report.
 #[async_trait]
 pub trait DeploymentVerifier: Send + Sync {
     async fn verify(&self, deployment: &MeasuredDeployment) -> Result<(), VerificationError>;
@@ -231,6 +239,7 @@ pub enum GpuEvidenceRequirement {
 
 #[derive(Clone, Debug, Default)]
 pub struct ModelAttestationPolicy {
+    pub snp: Option<crate::SnpPolicy>,
     pub accepted_tcb_statuses: Option<Vec<TcbStatus>>,
     pub gpu_evidence: GpuEvidenceRequirement,
 }
@@ -250,7 +259,7 @@ pub struct ModelAttestationVerifiers<'a> {
     pub gpu_evidence: Option<&'a dyn GpuEvidenceVerifier>,
 }
 
-/// Runtime measurements reconstructed from dstack's RTMR3 event log.
+/// Model or Gateway deployment measurements authenticated by hardware evidence.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RuntimeMeasurements {
     pub os_image_hash: Option<String>,

@@ -24,6 +24,7 @@ from nearai_inference_sdk.utils.fetch import FetchResponse
 from .support.attestation import (
     MODEL_CLIENT_BINDING,
     NONCE,
+    create_gateway_attestation,
     create_model_attestation,
     create_model_quote,
 )
@@ -51,7 +52,7 @@ def manager_report() -> ComposeManagerAttestation:
             'actions_hash': FIXTURE['actions_hash'],
             'nonce': NONCE,
             'quote': 'bb',
-            'event_log': create_model_attestation().event_log,
+            'event_log': create_gateway_attestation().event_log,
         }
     )
     return ComposeManagerAttestation(

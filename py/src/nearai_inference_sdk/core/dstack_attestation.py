@@ -1,4 +1,4 @@
-"""Shared dstack quote and deployment verification for model and Gateway evidence."""
+"""Intel quote policy and Gateway deployment verification."""
 
 from __future__ import annotations
 

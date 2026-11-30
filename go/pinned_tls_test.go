@@ -51,7 +51,7 @@ func TestPinnedTLSProtectsChatAndEvidenceBeforeSending(t *testing.T) {
 					}
 					report := map[string]any{
 						"request_nonce": r.URL.Query().Get("nonce"), "signing_algo": "ed25519",
-						"signing_address": strings.Repeat("11", 32), "intel_quote": "aa",
+						"signing_address": strings.Repeat("11", 32), "dstack_attestation": "aa", "intel_quote": "aa",
 						"event_log": []any{}, "report_data": strings.Repeat("00", 64),
 						"info": map[string]any{"tcb_info": map[string]any{"app_compose": "{}"}},
 					}

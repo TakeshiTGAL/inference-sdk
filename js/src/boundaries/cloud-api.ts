@@ -5,10 +5,7 @@ import {
   CloudApiModelAttestationResponseSchema,
   CloudApiModelMetadataResponseSchema,
 } from '../schemas';
-import type {
-  AttestationEvidence,
-  SigningAlgo,
-} from '../types/attestation-common';
+import type { SigningAlgo } from '../types/attestation-common';
 import type { GatewayAttestation } from '../types/attestation-gateway';
 import type { ModelAttestation } from '../types/attestation-model';
 import type { CompletionSignature } from '../types/chat';
@@ -184,6 +181,7 @@ export function mapModelAttestation(
   const evidence = mapAttestationEvidence({ attestation, label });
   return {
     ...evidence,
+    dstackAttestation: attestation.dstack_attestation,
     ...(attestation.signing_public_key === undefined
       ? {}
       : {
@@ -221,6 +219,8 @@ function mapGatewayAttestation(
 ): GatewayAttestation {
   return {
     ...mapAttestationEvidence({ attestation, label }),
+    intelQuote: attestation.intel_quote,
+    eventLog: attestation.event_log,
     reportedQuoteData: attestation.report_data,
     ...(attestation.tls_cert_fingerprint === undefined
       ? {}
@@ -231,7 +231,7 @@ function mapGatewayAttestation(
 function mapAttestationEvidence({
   attestation,
   label,
-}: MapAttestationEvidenceParams): AttestationEvidence {
+}: MapAttestationEvidenceParams) {
   const signingAlgo = attestation.signing_algo;
   const signingAddress = validateWireSigningAddress({
     signingAddress: attestation.signing_address,
@@ -244,8 +244,7 @@ function mapAttestationEvidence({
       `${label}.request_nonce`,
     ),
     signer: { signingAlgo, signingAddress },
-    intelQuote: attestation.intel_quote,
-    eventLog: attestation.event_log,
+
     appCompose: attestation.info.tcb_info.app_compose,
   };
 }

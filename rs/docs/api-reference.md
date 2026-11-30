@@ -324,13 +324,7 @@ accepts `DeploymentImageProvenanceOptions`, which also supports per-image
 
 ### Attestation evidence
 
-`ModelAttestation` wraps `AttestationEvidence` with optional
-`reported_quote_data` and `nvidia_payload`. `GatewayAttestation` wraps
-`AttestationEvidence` with a required `reported_quote_data` copy.
-
-Optional model fields are represented as `Option<String>`: an absent value is
-`None`; a supplied `nvidia_payload` is validated by the matching verifier.
-Gateway `reported_quote_data` is required.
+Model reports use `ModelEvidence`, with `nonce`, `signer`, `app_compose` and a required `dstack_attestation: String` containing Intel TDX or AMD SEV-SNP evidence. Gateway reports use `AttestationEvidence`.
 
 | `AttestationEvidence` field | Description |
 | --- | --- |
@@ -352,6 +346,7 @@ Gateway `reported_quote_data` is required.
 | Type | Field | Default | Description |
 | --- | --- | --- | --- |
 | `ModelAttestationPolicy` | `accepted_tcb_statuses: Option<Vec<TcbStatus>>` | `UpToDate`, `OutOfDate`, `TdRelaunchAdvised` | Model TCB statuses accepted by verification. |
+|  | `snp: Option<SnpPolicy>` | `None` | [SNP reference policy](../../README.md#amd-model-verification), required for AMD models. |
 |  | `gpu_evidence: GpuEvidenceRequirement` | `IfPresent` | `IfPresent` verifies supplied GPU evidence and accepts an absent payload; `Required` rejects absent evidence. |
 | `AttestationPolicy` | `accepted_tcb_statuses: Option<Vec<TcbStatus>>` | `UpToDate`, `OutOfDate`, `TdRelaunchAdvised` | TCB statuses accepted by verification. |
 | `AttestationVerifiers<'a>` | `tdx_quote`, `deployment` | `None` | Optional `TdxQuoteVerifier` and `DeploymentVerifier` overrides. |
@@ -403,7 +398,7 @@ DCAP constructs SGX and TDX collateral paths beneath the PCCS base URL. See
 |  | `report_data` | `Vec<u8>` | Authenticated quote report data. |
 |  | `mr_config_id` | `Vec<u8>` | Authenticated quote MRCONFIGID. |
 |  | `rt_mr3` | `Vec<u8>` | Authenticated quote RTMR3. |
-| `MeasuredDeployment` | `app_compose` | `String` | Configuration text bound to MRCONFIGID. |
+| `MeasuredDeployment` | `app_compose` | `String` | Configuration text authenticated by the hardware report. |
 |  | `runtime_measurements` | `RuntimeMeasurements` | Runtime measurements derived from verified event-log entries. |
 | `RuntimeMeasurements` | `os_image_hash` | `Option<String>` | Optional measured OS image hash. |
 |  | `compose_hash` | `Option<String>` | Optional measured compose hash. |

@@ -78,7 +78,7 @@ func TestManagerEvidenceAuthenticatesEverySignedField(t *testing.T) {
 	managerQuote.ReportData = bytes.Clone(q.ReportData)
 	h, _ := hex.DecodeString(f.ActionsHash)
 	copy(managerQuote.ReportData, h)
-	a.ComposeManagerAttestation = &ComposeManagerAttestation{Actions: f.Actions, ActionsHash: f.ActionsHash, Nonce: a.Nonce, IntelQuote: "bb", EventLog: a.EventLog}
+	a.ComposeManagerAttestation = &ComposeManagerAttestation{Actions: f.Actions, ActionsHash: f.ActionsHash, Nonce: a.Nonce, IntelQuote: "bb", EventLog: gatewayEvents()}
 	o := VerificationOptions{QuoteVerifier: func(_ context.Context, raw string) (QuoteVerificationResult, error) {
 		if raw == "bb" {
 			return managerQuote, nil

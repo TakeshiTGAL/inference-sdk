@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import jwt
 import pytest
@@ -32,6 +33,7 @@ from .support.attestation import (
     create_gateway_tls_quote,
     create_model_attestation,
     create_model_quote,
+    model_envelope,
 )
 
 NRAS_TEST_KEY = ec.generate_private_key(ec.SECP384R1())
@@ -215,6 +217,14 @@ async def test_model_attestation_returns_verified_evidence() -> None:
     assert result.deployment_provenance == 'not_checked'
 
 
+async def test_amd_model_requires_snp_policy() -> None:
+    evidence = Path(__file__).with_name('fixtures').joinpath('milan.scale').read_bytes()
+    model = create_model_attestation(dstack_attestation=evidence.hex())
+    with pytest.raises(VerificationError) as error:
+        await verify_model_attestation(model, MODEL_CLIENT_BINDING)
+    assert error.value.failure.code == 'policy.snp_policy_required'
+
+
 @pytest.mark.parametrize('failed_verifier', ['cpu', 'gpu'])
 async def test_failed_verification_awaits_sibling_cleanup(failed_verifier):
     started = asyncio.Event()
@@ -328,7 +338,11 @@ async def test_model_attestation_uses_signer_nonce_report_data_binding() -> None
 async def test_model_attestation_rejects_gateway_tls_report_data_layout() -> None:
     with pytest.raises(VerificationError) as raised:
         await verify_model_attestation(
-            create_model_attestation(),
+            create_model_attestation(
+                dstack_attestation=model_envelope(
+                    'aa', create_gateway_tls_quote().report_data
+                )
+            ),
             MODEL_CLIENT_BINDING,
             verifiers=ModelAttestationVerifiers(
                 tdx_quote=lambda _: create_gateway_tls_quote()
@@ -464,65 +478,12 @@ async def test_gpu_evidence_requires_an_echoed_nonce() -> None:
     assert raised.value.failure.details == {'reason': 'nonce_missing'}
 
 
-async def test_model_attestation_rejects_an_invalid_event_log_entry() -> None:
+async def test_model_attestation_rejects_an_invalid_envelope() -> None:
     with pytest.raises(VerificationError) as raised:
         await verify_model_attestation(
-            create_model_attestation(event_log='[{}]'),
-            MODEL_CLIENT_BINDING,
-            verifiers=ModelAttestationVerifiers(
-                tdx_quote=lambda _: create_model_quote()
-            ),
+            create_model_attestation(dstack_attestation='ff'), MODEL_CLIENT_BINDING
         )
-
-    assert raised.value.failure.code == 'measurement.event_log_invalid'
-    assert raised.value.failure.details == {
-        'path': 'eventLog[0].digest',
-        'reason': 'invalid_type',
-        'expected': 'string',
-    }
-
-
-async def test_model_attestation_rejects_boolean_event_types() -> None:
-    with pytest.raises(VerificationError) as raised:
-        await verify_model_attestation(
-            create_model_attestation(
-                event_log=[
-                    {
-                        'digest': '00' * 48,
-                        'imr': 3,
-                        'event_type': True,
-                    }
-                ]
-            ),
-            MODEL_CLIENT_BINDING,
-            verifiers=ModelAttestationVerifiers(
-                tdx_quote=lambda _: create_model_quote()
-            ),
-        )
-
-    assert raised.value.failure.code == 'measurement.event_log_invalid'
-    assert raised.value.failure.details == {
-        'path': 'eventLog[0].event_type',
-        'reason': 'invalid_type',
-        'expected': 'unsigned 32-bit integer',
-    }
-
-
-async def test_model_attestation_rejects_invalid_serialized_event_log() -> None:
-    with pytest.raises(VerificationError) as raised:
-        await verify_model_attestation(
-            create_model_attestation(event_log='['),
-            MODEL_CLIENT_BINDING,
-            verifiers=ModelAttestationVerifiers(
-                tdx_quote=lambda _: create_model_quote()
-            ),
-        )
-
-    assert raised.value.failure.code == 'measurement.event_log_invalid'
-    assert raised.value.failure.details == {
-        'path': 'eventLog',
-        'reason': 'invalid_json',
-    }
+    assert raised.value.failure.code == 'quote.verification_failed'
 
 
 async def test_nras_rejects_a_malformed_envelope(

@@ -32,7 +32,7 @@ class SigningIdentity:
 
 @dataclass(frozen=True, kw_only=True)
 class AttestationEvidence:
-    """Fields shared by raw model and Gateway evidence."""
+    """Raw Intel evidence for the Gateway."""
 
     nonce: str
     signer: SigningIdentity

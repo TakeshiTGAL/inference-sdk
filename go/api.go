@@ -228,18 +228,32 @@ func (c *AttestationClient) FetchGatewayAttestation(ctx context.Context, o Fetch
 	if e = json.Unmarshal(b, &raw); e != nil {
 		return out, failure("api.invalid_response", e)
 	}
-	a, e := decodeAttestation(raw.Gateway)
+	var wire struct {
+		wireAttestation
+		Quote    string          `json:"intel_quote"`
+		EventLog json.RawMessage `json:"event_log"`
+	}
+	if err := json.Unmarshal(raw.Gateway, &wire); err != nil || wire.Quote == "" || len(wire.EventLog) == 0 {
+		return out, failure("api.invalid_response", err)
+	}
+	signer, compose, e := wire.decodeFields()
 	if e != nil {
 		return out, e
 	}
-	if a.ReportedQuoteData == "" || !sameHex(a.Nonce, n) || (a.SPKIFingerprint != "") == o.DisableTLSBinding {
+	if wire.Report == "" || !sameHex(wire.Nonce, n) || (wire.FP != "") == o.DisableTLSBinding {
 		return out, failure("api.invalid_response", nil)
 	}
 	if !o.DisableTLSBinding && fp == "" {
 		return out, failure("binding.spki_fingerprint_required", nil)
 	}
 	return FetchedGatewayAttestation{
-		Attestation:      GatewayAttestation{AttestationEvidence: a.AttestationEvidence, SPKIFingerprint: a.SPKIFingerprint},
+		Attestation: GatewayAttestation{
+			AttestationEvidence: AttestationEvidence{
+				Nonce: wire.Nonce, Signer: signer, AppCompose: compose, ReportedQuoteData: wire.Report,
+				IntelQuote: wire.Quote, EventLog: wire.EventLog,
+			},
+			SPKIFingerprint: wire.FP,
+		},
 		ClientBinding:    GatewayClientBinding{Nonce: n, SPKIFingerprint: fp},
 		OHTTPAttestation: raw.OHTTP,
 	}, nil
@@ -274,18 +288,29 @@ func (c *AttestationClient) FetchModelAttestations(ctx context.Context, model st
 		}
 	}
 	for _, entry := range entries {
-		a, e := decodeAttestation(entry)
-		if e != nil {
-			return out, e
+		var wire struct {
+			wireAttestation
+			DstackAttestation string                     `json:"dstack_attestation"`
+			Manager           *ComposeManagerAttestation `json:"compose_manager_attestation"`
+			PublicKey         string                     `json:"signing_public_key"`
+			GPU               *string                    `json:"nvidia_payload"`
 		}
-		if !sameHex(a.Nonce, n) || a.SPKIFingerprint != "" {
+		if err := json.Unmarshal(entry, &wire); err != nil || wire.DstackAttestation == "" || wire.FP != "" || !sameHex(wire.Nonce, n) {
+			return out, failure("api.invalid_response", err)
+		}
+		signer, compose, err := wire.decodeFields()
+		if err != nil {
+			return out, err
+		}
+		if m := wire.Manager; m != nil && (m.Actions == nil || m.Nonce == "" || m.IntelQuote == "" || len(m.EventLog) == 0 || m.ActionsHash == "") {
 			return out, failure("api.invalid_response", nil)
 		}
 		out.Attestations = append(out.Attestations, ModelAttestation{
-			AttestationEvidence:       a.AttestationEvidence,
-			ComposeManagerAttestation: a.ComposeManagerAttestation,
-			SigningPublicKey:          a.SigningPublicKey,
-			NvidiaPayload:             a.NvidiaPayload,
+			ModelEvidence: ModelEvidence{
+				Nonce: wire.Nonce, Signer: signer, AppCompose: compose, ReportedQuoteData: wire.Report,
+				DstackAttestation: wire.DstackAttestation,
+			},
+			ComposeManagerAttestation: wire.Manager, SigningPublicKey: wire.PublicKey, NvidiaPayload: wire.GPU,
 		})
 	}
 
@@ -347,37 +372,19 @@ func (c *AttestationClient) FetchCompletionSignature(ctx context.Context, id str
 	return sig, nil
 }
 
-type decodedAttestation struct {
-	AttestationEvidence
-	ComposeManagerAttestation *ComposeManagerAttestation
-	SigningPublicKey          string
-	NvidiaPayload             *string
-	SPKIFingerprint           string
+type wireAttestation struct {
+	Nonce   string      `json:"request_nonce"`
+	Algo    SigningAlgo `json:"signing_algo"`
+	Address string      `json:"signing_address"`
+	Info    struct {
+		TCB json.RawMessage `json:"tcb_info"`
+	} `json:"info"`
+	Report string `json:"report_data"`
+	FP     string `json:"tls_cert_fingerprint"`
 }
 
-func decodeAttestation(data []byte) (decodedAttestation, error) {
-	var a decodedAttestation
-	var raw struct {
-		Nonce    string          `json:"request_nonce"`
-		Algo     SigningAlgo     `json:"signing_algo"`
-		Address  string          `json:"signing_address"`
-		Quote    string          `json:"intel_quote"`
-		EventLog json.RawMessage `json:"event_log"`
-		Info     struct {
-			TCB json.RawMessage `json:"tcb_info"`
-		} `json:"info"`
-		Manager   *ComposeManagerAttestation `json:"compose_manager_attestation"`
-		Report    string                     `json:"report_data"`
-		PublicKey string                     `json:"signing_public_key"`
-		GPU       *string                    `json:"nvidia_payload"`
-		FP        string                     `json:"tls_cert_fingerprint"`
-	}
-	if e := json.Unmarshal(data, &raw); e != nil {
-		return a, failure("api.invalid_response", e)
-	}
-	if raw.Manager != nil && (raw.Manager.Actions == nil || raw.Manager.Nonce == "" || raw.Manager.IntelQuote == "" || len(raw.Manager.EventLog) == 0 || raw.Manager.ActionsHash == "") {
-		return a, failure("api.invalid_response", nil)
-	}
+func (raw wireAttestation) decodeFields() (SigningIdentity, string, error) {
+	signer := SigningIdentity{raw.Algo, raw.Address}
 	var encoded string
 	if json.Unmarshal(raw.Info.TCB, &encoded) == nil {
 		raw.Info.TCB = []byte(encoded)
@@ -385,31 +392,16 @@ func decodeAttestation(data []byte) (decodedAttestation, error) {
 	var tcb struct {
 		Compose *string `json:"app_compose"`
 	}
-	if e := json.Unmarshal(raw.Info.TCB, &tcb); e != nil || tcb.Compose == nil || raw.Quote == "" || len(raw.EventLog) == 0 {
-		return a, failure("api.invalid_response", e)
+	if e := json.Unmarshal(raw.Info.TCB, &tcb); e != nil || tcb.Compose == nil {
+		return signer, "", failure("api.invalid_response", e)
 	}
-	a = decodedAttestation{
-		AttestationEvidence: AttestationEvidence{
-			Nonce:             raw.Nonce,
-			Signer:            SigningIdentity{raw.Algo, raw.Address},
-			IntelQuote:        raw.Quote,
-			EventLog:          raw.EventLog,
-			AppCompose:        *tcb.Compose,
-			ReportedQuoteData: raw.Report,
-		},
-		ComposeManagerAttestation: raw.Manager,
-		SigningPublicKey:          raw.PublicKey,
-		NvidiaPayload:             raw.GPU,
-		SPKIFingerprint:           raw.FP,
+	if _, e := hexSize(raw.Nonce, 32); e != nil {
+		return signer, "", failure("api.invalid_response", e)
 	}
-
-	if _, e := hexSize(a.Nonce, 32); e != nil {
-		return a, failure("api.invalid_response", e)
+	if _, e := signingBytes(signer); e != nil {
+		return signer, "", failure("api.invalid_response", e)
 	}
-	if _, e := signingBytes(a.Signer); e != nil {
-		return a, failure("api.invalid_response", e)
-	}
-	return a, nil
+	return signer, *tcb.Compose, nil
 }
 
 // NewPinnedTransport clones a standard HTTP transport and requires one of the

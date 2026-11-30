@@ -10,6 +10,7 @@ import httpx
 from eth_account.messages import encode_defunct
 from nacl.signing import SigningKey
 
+from .attestation import model_envelope
 from .gateway import MODEL, Gateway
 
 IMAGE_PART = {
@@ -94,6 +95,10 @@ class DecisionGateway(Gateway):
                         report_data=self.quotes[
                             alternate['intel_quote']
                         ].report_data.hex(),
+                    )
+                    alternate['dstack_attestation'] = model_envelope(
+                        alternate['intel_quote'],
+                        bytes.fromhex(alternate['report_data']),
                     )
                     alternate.pop('signing_public_key')
                     body['model_attestations'].append(alternate)

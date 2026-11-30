@@ -166,7 +166,7 @@ mod tests {
                                 "request_nonce": nonce,
                                 "signing_algo": "ed25519",
                                 "signing_address": "ab".repeat(32),
-                                "intel_quote": "aa",
+                                "dstack_attestation": "aa", "intel_quote": "aa",
                                 "report_data": "00".repeat(64),
                                 "event_log": [],
                                 "info": {"tcb_info": {"app_compose": "{}"}},

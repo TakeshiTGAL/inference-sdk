@@ -151,6 +151,9 @@ export type VerificationFailure =
       };
     }
   | {
+      code: 'policy.snp_policy_required';
+    }
+  | {
       code: 'policy.gpu_evidence_required';
     }
   | {
@@ -181,7 +184,11 @@ export type VerificationFailure =
   | {
       code: 'binding.report_data_mismatch';
       details: {
-        source: 'reportedQuoteData' | 'signerBinding' | 'signerTlsBinding';
+        source:
+          | 'reportedQuoteData'
+          | 'dstackAttestation'
+          | 'signerBinding'
+          | 'signerTlsBinding';
       };
     }
   | {
@@ -543,9 +550,9 @@ function formatFailureMessage(failure: SdkFailure): string {
     case 'api.completion_signature_unavailable':
       return `[${failure.code}] Cloud API did not provide a completion signature (${failure.details.providerErrorCode}): ${failure.details.providerMessage}`;
     case 'quote.collateral_unavailable':
-      return `[${failure.code}] Intel quote collateral is unavailable`;
+      return `[${failure.code}] CPU attestation collateral is unavailable`;
     case 'quote.verification_failed':
-      return `[${failure.code}] Intel TDX quote verification failed: ${failure.details.reason}`;
+      return `[${failure.code}] CPU attestation verification failed: ${failure.details.reason}`;
     case 'quote.invalid_result':
       return `[${failure.code}] Quote verifier returned an invalid ${failure.details.path}: expected ${failure.details.expected}, received ${failure.details.actual}`;
     case 'quote.unsupported_report_type':
@@ -554,6 +561,8 @@ function formatFailureMessage(failure: SdkFailure): string {
       return `[${failure.code}] TDX debug mode is enabled`;
     case 'policy.tcb_status_not_allowed':
       return `[${failure.code}] TDX TCB status ${failure.details.actual} is not allowed by policy`;
+    case 'policy.snp_policy_required':
+      return '[policy.snp_policy_required] AMD SEV-SNP verification requires a reference policy';
     case 'policy.gpu_evidence_required':
       return `[${failure.code}] GPU evidence is required by policy`;
     case 'policy.model_attestation_required':

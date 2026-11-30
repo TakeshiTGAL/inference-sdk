@@ -153,7 +153,7 @@ describe('createPinnedTlsFetch', () => {
                   request_nonce: url.searchParams.get('nonce'),
                   signing_algo: 'ed25519',
                   signing_address: '11'.repeat(32),
-                  intel_quote: 'aa',
+                  dstack_attestation: 'aa',
                   report_data: '22'.repeat(64),
                   event_log: [],
                   info: { tcb_info: { app_compose: '{}' } },

@@ -45,6 +45,12 @@ See each language guide for runtime requirements and configuration.
 A `provider_tee` receipt is signed by an attested model signer. A `gateway`
 receipt is signed by an attested Gateway signer.
 
+## AMD model verification
+
+The SDK verifies both Intel TDX and AMD SEV-SNP model reports from the required `dstack_attestation` field. The model report's legacy `intel_quote` and `event_log` fields are deprecated.
+
+For AMD models, supply a trusted SNP policy through the model verification options. Each entry in `launches` pairs an approved 48-byte `measurement` with its 32-byte `os_image_hash` and `compose_hash`. Each entry in `minimum_tcbs` identifies a CPU by its eight-digit hexadecimal `cpuid` and sets minimum `bootloader`, `tee`, `snp` and `microcode` versions. Turin also requires `fmc`. Use hexadecimal strings for hashes and integers for firmware versions.
+
 ## Documentation
 
 | SDK | Verification guide | API reference |

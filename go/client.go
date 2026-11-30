@@ -84,7 +84,7 @@ func (c *InferenceClient) gatewayPreflight(ctx context.Context, s *session, mode
 		if len(fetchedModelAttestations.Attestations) == 0 {
 			return FetchedModelAttestations{}, failure("policy.model_attestation_required", nil)
 		}
-	} else if o.E2EE || o.DeploymentPolicy != nil || opts.DeploymentVerifier != nil || opts.Policy.AcceptedTCBStatuses != nil || opts.Policy.RequireGPUEvidence {
+	} else if o.E2EE || o.DeploymentPolicy != nil || opts.DeploymentVerifier != nil || opts.Policy.AcceptedTCBStatuses != nil || opts.Policy.RequireGPUEvidence || opts.Policy.SNP != nil {
 		return FetchedModelAttestations{}, failure("policy.model_attestation_required", nil)
 	}
 	return fetchedModelAttestations, nil

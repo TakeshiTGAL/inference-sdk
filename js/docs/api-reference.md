@@ -516,12 +516,12 @@ verified attestation to use.
 | `eventLog` | `AttestationEventLog` | Input used to replay RTMR3 measurements. |
 | `appCompose` | `string` | Measured compose configuration text. |
 
-`AttestationEvidence` contains the fields above. `ModelAttestation` and
-`GatewayAttestation` extend it as follows:
+`GatewayAttestation` uses the Intel quote and event log. `ModelAttestation` shares the nonce, signer and app compose fields.
 
 | Type | Additional field | Type | Required | Description |
 | --- | --- | --- | --- | --- |
-| `ModelAttestation` | `reportedQuoteData?` | `string` | No | Optional report-data copy cross-checked against the authenticated quote. |
+| `ModelAttestation` | `dstackAttestation` | `string` | Yes | Encoded Intel TDX or AMD SEV-SNP model evidence. |
+|  | `reportedQuoteData?` | `string` | No | Optional report-data copy cross-checked against the authenticated quote. |
 |  | `composeManagerAttestation?` | `ComposeManagerAttestation` | No | Deployment-control evidence, authenticated during model verification when present. |
 |  | `signingPublicKey?` | `string` | No | E2EE model public key supplied by the service. Verification binds an Ed25519 key directly, or derives an ECDSA signing address, from the quote-bound signer before returning it. |
 |  | `nvidiaPayload?` | `string` | No | GPU attestation payload. |
@@ -558,6 +558,7 @@ for default URLs and custom configuration.
 | --- | --- | --- | --- | --- |
 | `AttestationPolicy` | `acceptedTcbStatuses?` | `readonly TcbStatus[]` | `['UpToDate', 'OutOfDate', 'TDRelaunchAdvised']` | TCB statuses accepted by verification. |
 | `ModelAttestationPolicy` | `acceptedTcbStatuses?` | `readonly TcbStatus[]` | `['UpToDate', 'OutOfDate', 'TDRelaunchAdvised']` | TCB statuses accepted by verification. |
+|  | `snp?` | `SnpPolicy` | absent | [SNP reference policy](../../README.md#amd-model-verification), required for AMD models. |
 |  | `gpuEvidence?` | `'if-present' \| 'required'` | `'if-present'` | Whether a model report without GPU evidence is accepted. |
 
 `TcbStatus` is one of `UpToDate`, `SWHardeningNeeded`,
@@ -593,7 +594,7 @@ Use `gpuEvidence` to configure a custom GPU verifier.
 |  | `reportData` | `Uint8Array` | Authenticated quote report data. |
 |  | `mrConfigId` | `Uint8Array` | Authenticated quote MRCONFIGID. |
 |  | `rtMr3` | `Uint8Array` | Authenticated quote RTMR3. |
-| `MeasuredDeployment` | `readonly appCompose` | `string` | Configuration text bound to MRCONFIGID. |
+| `MeasuredDeployment` | `readonly appCompose` | `string` | Configuration text authenticated by the hardware report. |
 |  | `readonly runtimeMeasurements` | `RuntimeMeasurements` | Runtime measurements derived from verified event-log entries. |
 |  | `readonly composeManager?` | `VerifiedComposeManagerAttestation` | Optional authenticated model deployment-control evidence. |
 | `RuntimeMeasurements` | `readonly osImageHash?` | `string` | Optional measured OS image hash. |

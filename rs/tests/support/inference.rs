@@ -20,6 +20,13 @@ pub(super) struct Quote;
 impl TdxQuoteVerifier for Quote {
     async fn verify(&self, quote: &str) -> Result<TdxQuoteVerificationResult, VerificationError> {
         let mut result = model_quote(TcbStatus::UpToDate);
+        let decoded = hex::decode(quote)
+            .ok()
+            .and_then(|v| String::from_utf8(v).ok());
+        let quote = decoded
+            .as_deref()
+            .filter(|v| v.len() >= 128)
+            .unwrap_or(quote);
         let quote = if let Some((label, quote)) = quote.split_once(':') {
             result.advisory_ids.push(label.to_owned());
             quote
@@ -75,7 +82,7 @@ fn key(seed: u8) -> ed25519_dalek::SigningKey {
 fn report(nonce: &str, seed: u8) -> Value {
     let public = hex::encode(key(seed).verifying_key().as_bytes());
     let report_data = format!("{public}{nonce}");
-    json!({"request_nonce":nonce,"signing_algo":"ed25519","signing_address":public,"signing_public_key":public,"intel_quote":report_data,"report_data":report_data,"event_log":[{"digest":"00".repeat(48),"imr":3}],"info":{"tcb_info":{"app_compose":APP_COMPOSE}},"model_name":"vendor/model"})
+    json!({"request_nonce":nonce,"signing_algo":"ed25519","signing_address":public,"signing_public_key":public,"intel_quote":report_data,"report_data":report_data,"event_log":[{"digest":hex::encode(super::support::ready_digest()),"imr":3}],"info":{"tcb_info":{"app_compose":APP_COMPOSE}},"model_name":"vendor/model"})
 }
 impl Fixture {
     fn response(&self, mut response: ResponseTemplate, mut body: Vec<u8>) -> ResponseTemplate {
@@ -189,6 +196,18 @@ impl Respond for Fixture {
                         let mut no_key = self.report(nonce, 8);
                         no_key.as_object_mut().unwrap().remove("signing_public_key");
                         reports.insert(0, no_key);
+                    }
+                    for report in &mut reports {
+                        let quote = report
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("intel_quote")
+                            .unwrap();
+                        let quote = quote.as_str().unwrap();
+                        let data = hex::decode(quote.rsplit(':').next().unwrap()).unwrap();
+                        report["dstack_attestation"] =
+                            json!(super::support::ready_envelope(quote.as_bytes(), &data));
+                        report.as_object_mut().unwrap().remove("event_log");
                     }
                     ResponseTemplate::new(200).set_body_json(
                         json!({"model_attestations":if self.empty {vec![]} else {reports}}),

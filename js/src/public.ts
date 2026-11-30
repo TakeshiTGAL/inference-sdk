@@ -102,6 +102,7 @@ export type {
   GpuEvidenceVerifier,
   MeasuredDeployment,
   ModelAttestationPolicy,
+  SnpPolicy,
   ModelAttestationVerifiers,
   ModelClientBinding,
   RuntimeMeasurements,

@@ -1,3 +1,4 @@
+import { modelEnvelope, readyDigest } from './fixtures';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import ed2curve from 'ed2curve';
@@ -36,7 +37,7 @@ export const aggregatorHeader = {
 
 export const eventLog = [
   {
-    digest: '00'.repeat(48),
+    digest: readyDigest.toString('hex'),
     imr: 3,
     event_type: 0,
     event: 'compose-hash',
@@ -268,7 +269,9 @@ export function createTestGateway({
     gatewaySpkiFingerprint?: string,
     quoteSuffix = '',
   ) {
-    const quoteId = `${keyHex(signingKeyPair.publicKey)}:${nonce}${quoteSuffix}`;
+    const quoteId = Buffer.from(
+      `${keyHex(signingKeyPair.publicKey)}:${nonce}${quoteSuffix}`,
+    ).toString('hex');
     const quote = createGatewayTlsQuote({
       reportData:
         gatewaySpkiFingerprint === undefined
@@ -294,6 +297,7 @@ export function createTestGateway({
       ...(includePublicKey
         ? { signing_public_key: keyHex(signingKeyPair.publicKey) }
         : {}),
+      dstack_attestation: modelEnvelope(quoteId, quote.reportData),
       intel_quote: quoteId,
       event_log: eventLog,
       info: { tcb_info: { app_compose: appCompose } },

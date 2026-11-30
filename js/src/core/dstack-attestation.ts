@@ -1,4 +1,8 @@
-import type { AttestationEvidence } from '../types/attestation-common';
+import type {
+  AttestationEvidence,
+  SigningAlgo,
+  SigningIdentity,
+} from '../types/attestation-common';
 import type {
   AttestationPolicy,
   MeasuredDeployment,
@@ -23,7 +27,6 @@ const DEFAULT_ACCEPTED_TCB_STATUSES: readonly TcbStatus[] = [
   'TDRelaunchAdvised',
 ];
 
-/** Quote facts shared by model and gateway evidence. Internal to the SDK. */
 export type VerifiedDstackQuote = {
   attestation: AttestationEvidence;
   quote: VerifiedTdxQuote;
@@ -38,11 +41,7 @@ type VerifyDstackQuoteParams = {
   advertisedReportData?: string;
 };
 
-/**
- * Authenticate shared dstack quote facts before an endpoint-specific report
- * data binding is checked. Model and gateway callers deliberately apply their
- * own binding rules afterwards; neither path controls the other with flags.
- */
+/** Authenticate the Gateway quote before verifying its TLS or signer binding. */
 export async function verifyDstackQuote({
   attestation,
   nonce,
@@ -152,10 +151,10 @@ function getAcceptedTcbStatuses(
   return value;
 }
 
-function verifySigningAddressLength(
-  signingAlgo: AttestationEvidence['signer']['signingAlgo'],
+export function verifySigningAddressLength(
+  signingAlgo: SigningAlgo,
   signingAddress: string,
-): VerifiedDstackQuote['signer'] {
+): SigningIdentity {
   requireByteLength({
     value: signingAddress,
     byteLength: signingAlgo === 'ecdsa' ? 20 : 32,

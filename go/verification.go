@@ -115,7 +115,15 @@ func verifyResponse(sig CompletionSignature, kind, text string, signer SigningId
 // VerifyGatewayAttestation verifies quote, nonce, deployment measurements and
 // (when advertised) the observed TLS peer's SHA-256 SPKI fingerprint.
 func VerifyGatewayAttestation(ctx context.Context, a GatewayAttestation, b GatewayClientBinding, o VerificationOptions) (VerifiedGatewayAttestation, error) {
-	evidence, err := verifyAttestation(ctx, a.AttestationEvidence, b.Nonce, a.SPKIFingerprint, o)
+	q, err := verifyQuote(ctx, a.IntelQuote, o)
+	if err != nil {
+		return VerifiedGatewayAttestation{}, err
+	}
+	evidence, err := bindAttestation(a.Nonce, a.Signer, a.ReportedQuoteData, b.Nonce, a.SPKIFingerprint, q)
+	if err != nil {
+		return VerifiedGatewayAttestation{}, err
+	}
+	evidence.Deployment, err = verifyDstackDeployment(a.AttestationEvidence, q)
 	if err != nil {
 		return VerifiedGatewayAttestation{}, err
 	}
@@ -130,35 +138,36 @@ func VerifyGatewayAttestation(ctx context.Context, a GatewayAttestation, b Gatew
 }
 
 func VerifyModelAttestation(ctx context.Context, a ModelAttestation, b ModelClientBinding, o VerificationOptions) (VerifiedModelAttestation, error) {
-	evidence, err := verifyAttestation(ctx, a.AttestationEvidence, b.Nonce, "", o)
+	q, measurements, err := verifyModelHardware(ctx, a, o)
 	if err != nil {
 		return VerifiedModelAttestation{}, err
 	}
+	evidence, err := bindAttestation(a.Nonce, a.Signer, a.ReportedQuoteData, b.Nonce, "", q)
+	if err != nil {
+		return VerifiedModelAttestation{}, err
+	}
+	evidence.Deployment = MeasuredDeployment{AppCompose: a.AppCompose, RuntimeMeasurements: measurements}
 	return verifyModelEvidence(ctx, a, b, o, VerifiedModelAttestation{VerifiedAttestationEvidence: evidence, Report: &a})
 }
 
-func verifyAttestation(ctx context.Context, a AttestationEvidence, expectedNonce, fingerprint string, o VerificationOptions) (VerifiedAttestationEvidence, error) {
+func bindAttestation(echoedNonce string, identity SigningIdentity, advertisedData, expectedNonce, fingerprint string, q QuoteVerificationResult) (VerifiedAttestationEvidence, error) {
 	var v VerifiedAttestationEvidence
 	nonce, e := hexSize(expectedNonce, 32)
 	if e != nil {
 		return v, e
 	}
-	if !sameHex(a.Nonce, expectedNonce) {
+	if !sameHex(echoedNonce, expectedNonce) {
 		return v, failure("binding.nonce_mismatch", nil)
 	}
-	signer, e := signingBytes(a.Signer)
-	if e != nil {
-		return v, e
-	}
-	q, e := verifyQuote(ctx, a.IntelQuote, o)
+	signer, e := signingBytes(identity)
 	if e != nil {
 		return v, e
 	}
 	if !bytes.Equal(nonce, q.ReportData[32:]) {
 		return v, failure("binding.nonce_mismatch", nil)
 	}
-	if a.ReportedQuoteData != "" {
-		advertised, e := hexSize(a.ReportedQuoteData, 64)
+	if advertisedData != "" {
+		advertised, e := hexSize(advertisedData, 64)
 		if e != nil || !bytes.Equal(advertised, q.ReportData) {
 			return v, failure("binding.report_data_mismatch", e)
 		}
@@ -176,17 +185,12 @@ func verifyAttestation(ctx context.Context, a AttestationEvidence, expectedNonce
 	if !bytes.Equal(binding, q.ReportData[:32]) {
 		return v, failure("binding.report_data_mismatch", nil)
 	}
-	deployment, e := verifyDstackDeployment(a, q)
-	if e != nil {
-		return v, e
-	}
 	return VerifiedAttestationEvidence{
-		Signer:               a.Signer,
+		Signer:               identity,
 		TCBStatus:            q.TCBStatus,
 		AdvisoryIDs:          append([]string(nil), q.AdvisoryIDs...),
-		Deployment:           deployment,
 		DeploymentProvenance: "not_checked",
-	}, ctx.Err()
+	}, nil
 }
 
 func verifyModelEvidence(ctx context.Context, a ModelAttestation, b ModelClientBinding, o VerificationOptions, v VerifiedModelAttestation) (VerifiedModelAttestation, error) {

@@ -249,8 +249,6 @@ const CloudApiAttestationEntries = {
   request_nonce: v.string(),
   signing_algo: SigningAlgoSchema,
   signing_address: v.string(),
-  intel_quote: v.string(),
-  event_log: AttestationEventLogSchema,
   info: CloudApiInfoSchema,
   tls_cert_fingerprint: OptionalCloudApiStringSchema,
   report_data: OptionalCloudApiStringSchema,
@@ -258,6 +256,7 @@ const CloudApiAttestationEntries = {
 
 const CloudApiModelAttestationEntries = {
   ...CloudApiAttestationEntries,
+  dstack_attestation: v.pipe(v.string(), v.nonEmpty()),
   nvidia_payload: OptionalCloudApiStringSchema,
   signing_public_key: OptionalCloudApiStringSchema,
 };
@@ -269,6 +268,8 @@ export const CloudApiModelAttestationSchema = objectSchema({
 
 export const CloudApiGatewayAttestationSchema = objectSchema({
   ...CloudApiAttestationEntries,
+  intel_quote: v.string(),
+  event_log: AttestationEventLogSchema,
   report_data: v.string(),
 });
 

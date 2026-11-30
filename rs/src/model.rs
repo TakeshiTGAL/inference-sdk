@@ -1,12 +1,15 @@
-use crate::attestation::{verify_dstack_deployment, verify_dstack_quote};
-use crate::bindings::{verify_report_data_binding, verify_reported_nonce};
+use crate::bindings::{
+    validate_signing_identity, verify_advertised_report_data, verify_report_data_binding,
+    verify_reported_nonce,
+};
 use crate::deployment_verifier::run_deployment_verifier;
 use crate::errors::VerificationError;
+use crate::model_hardware::verify_model_hardware;
 use crate::nvidia::NrasGpuEvidenceVerifier;
 use crate::types::{
     AttestationPolicy, GpuEvidenceRequirement, GpuEvidenceStatus, GpuEvidenceVerifier,
-    ModelAttestation, ModelAttestationPolicy, ModelAttestationVerifiers, ModelClientBinding,
-    VerifiedAttestationEvidence, VerifiedModelAttestation,
+    MeasuredDeployment, ModelAttestation, ModelAttestationPolicy, ModelAttestationVerifiers,
+    ModelClientBinding, VerifiedAttestationEvidence, VerifiedModelAttestation,
 };
 use serde_json::Value;
 
@@ -20,18 +23,24 @@ pub async fn verify_model_attestation(
     let common_policy = policy.map(|policy| AttestationPolicy {
         accepted_tcb_statuses: policy.accepted_tcb_statuses.clone(),
     });
-    let verified_quote = verify_dstack_quote(
-        &attestation.evidence,
-        &client_binding.nonce,
+    let raw = &attestation.evidence;
+    verify_reported_nonce(&raw.nonce, &client_binding.nonce, "attestation_nonce")?;
+    let signer = validate_signing_identity(&raw.signer)?;
+    let hardware = verify_model_hardware(
+        raw,
         common_policy.as_ref(),
+        policy.and_then(|p| p.snp.as_ref()),
         verifiers.tdx_quote,
-        attestation.reported_quote_data.as_deref(),
     )
     .await?;
+    verify_advertised_report_data(
+        attestation.reported_quote_data.as_deref(),
+        &hardware.report_data,
+    )?;
     verify_report_data_binding(
-        &verified_quote.quote.report_data,
+        &hardware.report_data,
         &client_binding.nonce,
-        &verified_quote.signer.signing_address,
+        &signer.signing_address,
     )?;
     let manager = if let Some(manager) = &attestation.compose_manager_attestation {
         Some(
@@ -47,13 +56,16 @@ pub async fn verify_model_attestation(
     } else {
         None
     };
-    let mut deployment = verify_dstack_deployment(&verified_quote)?;
-    deployment.compose_manager = manager;
+    let deployment = MeasuredDeployment {
+        app_compose: raw.app_compose.clone(),
+        runtime_measurements: hardware.measurements,
+        compose_manager: manager,
+    };
     let deployment_provenance = run_deployment_verifier(&deployment, verifiers.deployment).await?;
     let evidence = VerifiedAttestationEvidence {
-        signer: verified_quote.signer,
-        tcb_status: verified_quote.quote.tcb_status,
-        advisory_ids: verified_quote.quote.advisory_ids,
+        signer,
+        tcb_status: hardware.tcb_status,
+        advisory_ids: hardware.advisory_ids,
         deployment,
         deployment_provenance,
     };

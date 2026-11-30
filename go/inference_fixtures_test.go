@@ -137,7 +137,7 @@ func (f *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"signing_address":    f.a.Signer.SigningAddress,
 			"signing_public_key": f.a.SigningPublicKey,
 			"intel_quote":        string(quote),
-			"event_log":          f.a.EventLog,
+			"event_log":          gatewayEvents(),
 			"report_data":        hex.EncodeToString(report),
 			"info":               map[string]any{"tcb_info": map[string]any{"app_compose": f.a.AppCompose}},
 		}
@@ -214,6 +214,17 @@ func (f *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				for _, item := range items[:len(items)-1] {
 					delete(item.(map[string]any), "signing_public_key")
 				}
+			}
+			for _, item := range items {
+				report := item.(map[string]any)
+				var q QuoteVerificationResult
+				raw := []byte(report["intel_quote"].(string))
+				if err := json.Unmarshal(raw, &q); err != nil {
+					panic(err)
+				}
+				report["dstack_attestation"] = modelEnvelope(raw, q.ReportData)
+				delete(report, "intel_quote")
+				delete(report, "event_log")
 			}
 			json.NewEncoder(w).Encode(map[string]any{"model_attestations": items})
 		} else {
@@ -328,7 +339,15 @@ func (f *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func fakeQuote(ctx context.Context, raw string) (QuoteVerificationResult, error) {
 	var q QuoteVerificationResult
-	e := json.Unmarshal([]byte(raw), &q)
+	encoded := []byte(raw)
+	if !strings.HasPrefix(raw, "{") {
+		var err error
+		encoded, err = hex.DecodeString(raw)
+		if err != nil {
+			return q, err
+		}
+	}
+	e := json.Unmarshal(encoded, &q)
 	return q, e
 }
 

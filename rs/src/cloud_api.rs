@@ -587,7 +587,22 @@ fn map_model_attestation(
     value: WireModelAttestation,
     path: &str,
 ) -> Result<ModelAttestation, ApiError> {
-    let (evidence, reported_quote_data) = map_evidence(value.attestation, path)?;
+    let common = value.attestation;
+    let signer = map_signer(&common, path)?;
+    if value.dstack_attestation.is_empty() {
+        return Err(ApiError::InvalidResponse {
+            path: format!("{path}.dstack_attestation"),
+            expected: "encoded model evidence".into(),
+            actual: "empty".into(),
+        });
+    }
+    let reported_quote_data = common.report_data;
+    let evidence = crate::ModelEvidence {
+        nonce: common.request_nonce,
+        signer,
+        app_compose: common.info.tcb_info.app_compose,
+        dstack_attestation: value.dstack_attestation,
+    };
     if let Some(key) = &value.signing_public_key {
         decode_hex(key).map_err(|_| ApiError::InvalidResponse {
             path: format!("{path}.signing_public_key"),
@@ -608,8 +623,17 @@ fn map_gateway_attestation(
     value: WireAttestation,
     path: &str,
 ) -> Result<GatewayAttestation, ApiError> {
-    let spki_fingerprint = value.tls_cert_fingerprint.clone();
-    let (evidence, reported_quote_data) = map_evidence(value, path)?;
+    let common = value.common;
+    let signer = map_signer(&common, path)?;
+    let evidence = AttestationEvidence {
+        nonce: common.request_nonce,
+        signer,
+        app_compose: common.info.tcb_info.app_compose,
+        intel_quote: value.intel_quote,
+        event_log: value.event_log,
+    };
+    let spki_fingerprint = common.tls_cert_fingerprint;
+    let reported_quote_data = common.report_data;
     let reported_quote_data = reported_quote_data.ok_or_else(|| ApiError::InvalidResponse {
         path: format!("{path}.report_data"),
         expected: "a string".to_owned(),
@@ -622,29 +646,17 @@ fn map_gateway_attestation(
     })
 }
 
-fn map_evidence(
-    value: WireAttestation,
-    path: &str,
-) -> Result<(AttestationEvidence, Option<String>), ApiError> {
+fn map_signer(value: &WireCommon, path: &str) -> Result<SigningIdentity, ApiError> {
     validate_api_nonce(&value.request_nonce, &format!("{path}.request_nonce"))?;
     validate_api_signing_identity(
         value.signing_algo,
         &value.signing_address,
         &format!("{path}.signing_address"),
     )?;
-    Ok((
-        AttestationEvidence {
-            nonce: value.request_nonce,
-            signer: SigningIdentity {
-                signing_algo: value.signing_algo,
-                signing_address: value.signing_address,
-            },
-            intel_quote: value.intel_quote,
-            event_log: value.event_log,
-            app_compose: value.info.tcb_info.app_compose,
-        },
-        value.report_data,
-    ))
+    Ok(SigningIdentity {
+        signing_algo: value.signing_algo,
+        signing_address: value.signing_address.clone(),
+    })
 }
 
 fn validate_api_nonce(value: &str, path: &str) -> Result<(), ApiError> {
@@ -721,20 +733,27 @@ struct WireGatewayAttestationResponse {
 
 #[derive(Deserialize)]
 struct WireModelAttestation {
+    dstack_attestation: String,
     signing_public_key: Option<String>,
     compose_manager_attestation: Option<crate::ComposeManagerAttestation>,
     #[serde(flatten)]
-    attestation: WireAttestation,
+    attestation: WireCommon,
     nvidia_payload: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct WireAttestation {
+    intel_quote: String,
+    event_log: AttestationEventLog,
+    #[serde(flatten)]
+    common: WireCommon,
+}
+
+#[derive(Deserialize)]
+struct WireCommon {
     request_nonce: String,
     signing_algo: SigningAlgo,
     signing_address: String,
-    intel_quote: String,
-    event_log: AttestationEventLog,
     tls_cert_fingerprint: Option<String>,
     report_data: Option<String>,
     info: WireInfo,
@@ -918,11 +937,25 @@ mod tests {
     }
 
     #[test]
+    fn model_evidence_requires_dstack_and_ignores_legacy_intel_fields() {
+        let mut wire = json!({"request_nonce":"11".repeat(32),"signing_algo":"ed25519","signing_address":"22".repeat(32),"info":{"tcb_info":{"app_compose":"{}"}},"dstack_attestation":"aa"});
+        let model = decode_model_value(&wire).unwrap();
+        assert_eq!(model.evidence.dstack_attestation, "aa");
+        wire["intel_quote"] = json!({});
+        wire["event_log"] = json!(0);
+        assert_eq!(decode_model_value(&wire).unwrap(), model);
+        wire.as_object_mut().unwrap().remove("dstack_attestation");
+        wire["intel_quote"] = json!("aa");
+        wire["event_log"] = json!([]);
+        assert!(decode_model_value(&wire).is_err());
+    }
+
+    #[test]
     fn malformed_model_public_key_is_a_response_error() {
         let error = decode_model_value(&json!({
             "request_nonce": "11".repeat(32), "signing_algo": "ed25519",
             "signing_address": "22".repeat(32), "signing_public_key": "not hex",
-            "intel_quote": "aa", "event_log": [],
+            "dstack_attestation": "aa", "intel_quote": "aa", "event_log": [],
             "info": {"tcb_info": {"app_compose": "{}"}},
         }))
         .unwrap_err();
@@ -938,7 +971,7 @@ mod tests {
                 "request_nonce": "11".repeat(32),
                 "signing_algo": "ecdsa",
                 "signing_address": "22".repeat(20),
-                "intel_quote": "aa",
+                "dstack_attestation": "aa", "intel_quote": "aa",
                 "event_log": [],
                 "info": {"tcb_info": {"app_compose": "{}"}},
             }),
@@ -946,7 +979,7 @@ mod tests {
                 "request_nonce": "11".repeat(32),
                 "signing_algo": "ecdsa",
                 "signing_address": "22".repeat(20),
-                "intel_quote": "aa",
+                "dstack_attestation": "aa", "intel_quote": "aa",
                 "event_log": [],
                 "tls_cert_fingerprint": null,
                 "report_data": null,
@@ -982,7 +1015,7 @@ mod tests {
                     "request_nonce": "11".repeat(32),
                     "signing_algo": "ecdsa",
                     "signing_address": "22".repeat(20),
-                    "intel_quote": "aa",
+                    "dstack_attestation": "aa", "intel_quote": "aa",
                     "event_log": [],
                     "tls_cert_fingerprint": "33".repeat(32),
                     "info": {"tcb_info": {"app_compose": "{}"}},
@@ -1010,7 +1043,7 @@ mod tests {
                     "request_nonce": "11".repeat(32),
                     "signing_algo": "ecdsa",
                     "signing_address": "22".repeat(20),
-                    "intel_quote": "aa",
+                    "dstack_attestation": "aa", "intel_quote": "aa",
                     "event_log": [],
                     "report_data": "00".repeat(64),
                     "info": {"tcb_info": {"app_compose": "{}"}},
@@ -1054,7 +1087,7 @@ mod tests {
                         "request_nonce": request_nonce,
                         "signing_algo": "ecdsa",
                         "signing_address": signing_address,
-                        "intel_quote": "aa",
+                        "dstack_attestation": "aa", "intel_quote": "aa",
                         "event_log": [],
                         "info": {"tcb_info": {"app_compose": "{}"}},
                     }],
@@ -1089,7 +1122,7 @@ mod tests {
                     "request_nonce": "11".repeat(32),
                     "signing_algo": "ecdsa",
                     "signing_address": "22".repeat(20),
-                    "intel_quote": "aa",
+                    "dstack_attestation": "aa", "intel_quote": "aa",
                     "event_log": [],
                     "info": {"tcb_info": "{\"app_compose\":\"{}\"}"},
                 }],
@@ -1129,7 +1162,7 @@ mod tests {
                     "request_nonce": "11".repeat(32),
                     "signing_algo": "ecdsa",
                     "signing_address": "22".repeat(20),
-                    "intel_quote": "aa",
+                    "dstack_attestation": "aa", "intel_quote": "aa",
                     "event_log": [],
                     "info": {"tcb_info": "not JSON"},
                 }],

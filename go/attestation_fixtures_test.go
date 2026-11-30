@@ -20,6 +20,27 @@ func requireCode(t *testing.T, e error, code string) {
 		t.Fatalf("want %s, got %v", code, e)
 	}
 }
+func modelEnvelope(quote, report []byte) string {
+	payload := []byte{0, 0}
+	if n := len(quote); n < 64 {
+		payload = append(payload, byte(n<<2))
+	} else {
+		payload = append(payload, byte(n<<2|1), byte(n>>6))
+	}
+	payload = append(payload, quote...)
+	payload = append(payload, 0, 4, 48)
+	payload = append(payload, "system-ready"...)
+	payload = append(payload, 0)
+	payload = append(payload, report...)
+	return hex.EncodeToString(append(payload, 0))
+}
+
+func readyDigest() [48]byte { return sha512.Sum384(append([]byte{1, 0, 0, 8}, ":system-ready:"...)) }
+func gatewayEvents() json.RawMessage {
+	digest := readyDigest()
+	events, _ := json.Marshal([]map[string]any{{"imr": 3, "digest": hex.EncodeToString(digest[:])}})
+	return events
+}
 func attestationFixture(t *testing.T, algo SigningAlgo) (ModelAttestation, QuoteVerificationResult, ed25519.PrivateKey) {
 	t.Helper()
 	pub, priv, e := ed25519.GenerateKey(rand.Reader)
@@ -41,17 +62,10 @@ func attestationFixture(t *testing.T, algo SigningAlgo) (ModelAttestation, Quote
 	mr := make([]byte, 48)
 	mr[0] = 1
 	copy(mr[1:], hash[:])
-	digest := sha512.Sum384([]byte("measured event"))
+	digest := readyDigest()
 	rtmr := sha512.Sum384(append(make([]byte, 48), digest[:]...))
-	events, _ := json.Marshal([]map[string]any{{"imr": 3, "digest": hex.EncodeToString(digest[:])}})
 	a := ModelAttestation{
-		AttestationEvidence: AttestationEvidence{
-			Nonce:      n,
-			Signer:     SigningIdentity{algo, signer},
-			IntelQuote: "ff",
-			EventLog:   events,
-			AppCompose: compose,
-		},
+		ModelEvidence:    ModelEvidence{Nonce: n, Signer: SigningIdentity{algo, signer}, AppCompose: compose, DstackAttestation: modelEnvelope([]byte{0xff}, report)},
 		SigningPublicKey: hex.EncodeToString(pub),
 	}
 	return a, QuoteVerificationResult{TCBStatus: "UpToDate", ReportData: report, MRConfigID: mr, RTMR3: rtmr[:]}, priv

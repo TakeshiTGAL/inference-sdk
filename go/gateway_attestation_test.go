@@ -16,7 +16,7 @@ func TestGatewayAttestationTLSBinding(t *testing.T) {
 	key, _ := unhex(a.Signer.SigningAddress)
 	binding := sha256.Sum256(append(key, fp...))
 	copy(q.ReportData, binding[:])
-	gateway := GatewayAttestation{a.AttestationEvidence, hex.EncodeToString(fp)}
+	gateway := GatewayAttestation{AttestationEvidence{Nonce: a.Nonce, Signer: a.Signer, AppCompose: a.AppCompose, IntelQuote: "ff", EventLog: gatewayEvents()}, hex.EncodeToString(fp)}
 	o.QuoteVerifier = fixedQuote(q)
 	if _, e := VerifyGatewayAttestation(context.Background(), gateway, GatewayClientBinding{a.Nonce, gateway.SPKIFingerprint}, o); e != nil {
 		t.Fatal(e)

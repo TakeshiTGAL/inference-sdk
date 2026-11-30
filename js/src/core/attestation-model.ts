@@ -2,13 +2,9 @@ import { Buffer } from 'buffer';
 import { computeAddress } from 'ethers';
 import { decodeNvidiaPayloadNonce } from '../boundaries/nvidia';
 import type { SigningAlgo } from '../types/attestation-common';
-import type { ModelAttestation } from '../types/attestation-model';
 import type {
-  AttestationPolicy,
-  DeploymentVerifier,
   GpuEvidenceStatus,
   GpuEvidenceVerifier,
-  TdxQuoteVerifier,
   VerifiedModelAttestation,
   VerifyModelAttestationParams,
 } from '../types/verification';
@@ -16,16 +12,14 @@ import { hexToBuffer } from '../utils/common';
 import { VerificationError, wrapVerificationError } from '../utils/errors';
 import { createGpuEvidenceVerifier } from '../utils/nvidia';
 import {
+  verifyAdvertisedReportData,
   verifyReportDataBinding,
   verifyReportedNonce,
 } from './attestation-common';
 import { verifyComposeManagerAttestation } from './compose-manager-attestation';
 import { runDeploymentVerifier } from './deployment-verifier';
-import type { VerifiedDstackQuote } from './dstack-attestation';
-import {
-  verifyDstackDeployment,
-  verifyDstackQuote,
-} from './dstack-attestation';
+import { verifySigningAddressLength } from './dstack-attestation';
+import { verifyModelHardware } from './model-hardware';
 
 /** Verify model signing identity, deployment measurements, and GPU evidence. */
 export async function verifyModelAttestation(
@@ -51,45 +45,25 @@ async function verifyModelCpuAttestation({
   verifiers,
 }: VerifyModelAttestationParams): Promise<VerifiedModelDeployment> {
   const { nonce } = clientBinding;
-  const verifiedQuote = await verifyDstackQuote({
+  verifyReportedNonce({ reportedNonce: attestation.nonce, nonce });
+  const signer = verifySigningAddressLength(
+    attestation.signer.signingAlgo,
+    attestation.signer.signingAddress,
+  );
+  const hardware = await verifyModelHardware(
     attestation,
-    nonce,
     policy,
-    tdxQuoteVerifier: verifiers?.tdxQuote,
-    advertisedReportData: attestation.reportedQuoteData,
-  });
+    verifiers?.tdxQuote,
+  );
+  verifyAdvertisedReportData(
+    attestation.reportedQuoteData,
+    hardware.reportData,
+  );
   verifyReportDataBinding({
-    reportData: verifiedQuote.quote.reportData,
+    reportData: hardware.reportData,
     nonce,
-    signingAddress: verifiedQuote.signer.signingAddress,
+    signingAddress: signer.signingAddress,
   });
-  return verifyModelDeployment({
-    attestation,
-    verifiedQuote,
-    deploymentVerifier: verifiers?.deployment,
-    nonce,
-    policy,
-    tdxQuoteVerifier: verifiers?.tdxQuote,
-  });
-}
-
-type VerifyModelDeploymentParams = {
-  attestation: ModelAttestation;
-  verifiedQuote: VerifiedDstackQuote;
-  deploymentVerifier?: DeploymentVerifier;
-  nonce: string;
-  policy?: AttestationPolicy;
-  tdxQuoteVerifier?: TdxQuoteVerifier;
-};
-
-async function verifyModelDeployment({
-  attestation,
-  verifiedQuote,
-  deploymentVerifier,
-  nonce,
-  policy,
-  tdxQuoteVerifier,
-}: VerifyModelDeploymentParams): Promise<VerifiedModelDeployment> {
   const composeManager =
     attestation.composeManagerAttestation === undefined
       ? undefined
@@ -98,28 +72,31 @@ async function verifyModelDeployment({
           appCompose: attestation.appCompose,
           nonce,
           policy,
-          tdxQuoteVerifier,
+          tdxQuoteVerifier: verifiers?.tdxQuote,
         });
-  const baseDeployment = await verifyDstackDeployment(verifiedQuote);
+  const baseDeployment = {
+    appCompose: attestation.appCompose,
+    runtimeMeasurements: hardware.measurements,
+  };
   const deployment =
     composeManager === undefined
       ? baseDeployment
       : { ...baseDeployment, composeManager };
   const deploymentProvenance = await runDeploymentVerifier(
     deployment,
-    deploymentVerifier,
+    verifiers?.deployment,
   );
 
   const signingPublicKey = verifySigningPublicKey({
     attestation,
-    signingAlgo: verifiedQuote.signer.signingAlgo,
-    signingAddress: verifiedQuote.signer.signingAddress,
+    signingAlgo: signer.signingAlgo,
+    signingAddress: signer.signingAddress,
   });
 
   return {
-    signer: verifiedQuote.signer,
-    tcbStatus: verifiedQuote.quote.tcbStatus,
-    advisoryIds: verifiedQuote.quote.advisoryIds,
+    signer,
+    tcbStatus: hardware.tcbStatus,
+    advisoryIds: hardware.advisoryIds,
     deployment,
     deploymentProvenance,
     ...(signingPublicKey === undefined ? {} : { signingPublicKey }),

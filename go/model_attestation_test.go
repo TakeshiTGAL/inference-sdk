@@ -2,10 +2,23 @@ package nearai
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
+
+func TestAMDModelRequiresSNPPolicy(t *testing.T) {
+	proof, err := os.ReadFile("testdata/milan.scale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, _, _ := attestationFixture(t, Ed25519)
+	model.DstackAttestation = hex.EncodeToString(proof)
+	_, err = VerifyModelAttestation(context.Background(), model, ModelClientBinding{Nonce: model.Nonce}, VerificationOptions{})
+	requireCode(t, err, "policy.snp_policy_required")
+}
 
 func TestAttestationRejectsTampering(t *testing.T) {
 	tests := []struct {
@@ -62,10 +75,10 @@ func TestAttestationRejectsTampering(t *testing.T) {
 			},
 		},
 		{
-			"event",
-			"measurement.event_log_invalid",
+			"envelope",
+			"quote.verification_failed",
 			func(a *ModelAttestation, q *QuoteVerificationResult, b *ModelClientBinding, o *VerificationOptions) {
-				a.EventLog = []byte(`[{"imr":3}]`)
+				a.DstackAttestation = "ff"
 			},
 		},
 		{
@@ -96,6 +109,9 @@ func TestAttestationRejectsTampering(t *testing.T) {
 			b := ModelClientBinding{Nonce: a.Nonce}
 			o := VerificationOptions{}
 			tt.mutate(&a, &q, &b, &o)
+			if tt.name == "quote nonce" || tt.name == "signer" {
+				a.DstackAttestation = modelEnvelope([]byte{0xff}, q.ReportData)
+			}
 			o.QuoteVerifier = fixedQuote(q)
 			_, e := VerifyModelAttestation(context.Background(), a, b, o)
 			requireCode(t, e, tt.code)
@@ -106,7 +122,7 @@ func TestModelAttestationSuccess(t *testing.T) {
 	a, q, _ := attestationFixture(t, Ed25519)
 	o := VerificationOptions{QuoteVerifier: fixedQuote(q)}
 	v, e := VerifyModelAttestation(context.Background(), a, ModelClientBinding{Nonce: a.Nonce}, o)
-	if e != nil || v.GPUEvidence != "not_provided" || v.Report == nil || v.Report.IntelQuote != a.IntelQuote {
+	if e != nil || v.GPUEvidence != "not_provided" || v.Report == nil || v.Report.DstackAttestation != a.DstackAttestation {
 		t.Fatalf("%+v %v", v, e)
 	}
 }

@@ -34,7 +34,13 @@ from nearai_inference_sdk.core.e2ee import (
 )
 from nearai_inference_sdk.utils.fetch import FetchResponse
 
-from .attestation import APP_COMPOSE, TLS_FINGERPRINT, create_model_quote
+from .attestation import (
+    APP_COMPOSE,
+    READY_DIGEST,
+    TLS_FINGERPRINT,
+    create_model_quote,
+    model_envelope,
+)
 
 BASE_URL = 'https://gateway.test/v1/'
 MODEL = 'test-model'
@@ -120,11 +126,12 @@ class Gateway:
             'signing_algo': self.signing_algo,
             'signing_address': self.address,
             'signing_public_key': self.public_key,
+            'dstack_attestation': model_envelope(quote_id, quote.report_data),
             'intel_quote': quote_id,
             'report_data': quote.report_data.hex(),
             'event_log': [
                 {
-                    'digest': '00' * 48,
+                    'digest': READY_DIGEST.hex(),
                     'imr': 3,
                     'event_type': 0,
                     'event': 'compose-hash',

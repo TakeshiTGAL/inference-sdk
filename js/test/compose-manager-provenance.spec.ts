@@ -1,3 +1,4 @@
+import { gatewayEventLog } from './fixtures';
 import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -49,7 +50,7 @@ function managerReport(): ComposeManagerAttestation {
     actionsHash: FIXTURE.actions_hash,
     nonce,
     intelQuote: 'bb',
-    eventLog: createModelAttestation().eventLog,
+    eventLog: gatewayEventLog,
   };
 }
 
@@ -176,7 +177,7 @@ describe('Compose Manager deployment image provenance', () => {
             signing_address: createModelAttestation().signer.signingAddress,
             request_nonce: nonce,
             intel_quote: 'aa',
-            event_log: createModelAttestation().eventLog,
+            dstack_attestation: createModelAttestation().dstackAttestation,
             info: { tcb_info: { app_compose: appCompose } },
             compose_manager_attestation: {
               actions: actions.map((entry) =>
@@ -397,7 +398,7 @@ describe('Compose Manager deployment image provenance', () => {
             signing_address: createModelAttestation().signer.signingAddress,
             request_nonce: nonce,
             intel_quote: 'aa',
-            event_log: createModelAttestation().eventLog,
+            dstack_attestation: createModelAttestation().dstackAttestation,
             info: { tcb_info: { app_compose: appCompose } },
             compose_manager_attestation: {
               actions: report.actions,
