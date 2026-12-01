@@ -184,6 +184,11 @@ def _format_failure(failure: ApiFailure | VerificationFailure) -> str:
             )
         case 'api.model_attestation_signer_not_found':
             return f'[{code}] Cloud API returned no model attestation for the requested signer'
+        case 'api.model_attestation_unsupported':
+            return (
+                f'[{code}] This model does not publish NEAR model attestation '
+                f'({_detail(details, "providerMessage")})'
+            )
         case 'api.completion_signature_unavailable':
             return (
                 f'[{code}] Cloud API did not provide a completion signature '

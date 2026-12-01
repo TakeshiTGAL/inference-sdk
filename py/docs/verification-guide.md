@@ -485,6 +485,7 @@ different defaults.
 ```python
 from nearai_inference_sdk import (
     AttestationClient,
+    supports_near_model_attestation,
     verify_gateway_attestation,
     verify_model_attestation,
 )
@@ -502,21 +503,23 @@ async def verify_deployments(client: AttestationClient):
         fetched_gateway.client_binding,
     )
 
-    fetched_model_attestations = await client.fetch_model_attestations(
-        MODEL,
-        signing_algo=SIGNING_ALGO,
-    )
-    if not fetched_model_attestations.attestations:
-        raise RuntimeError('Gateway returned no model attestations')
-
-    model_attestations = []
-    for attestation in fetched_model_attestations.attestations:
-        model_attestations.append(
-            await verify_model_attestation(
-                attestation,
-                fetched_model_attestations.client_binding,
-            )
+    metadata = await client.fetch_model_metadata(MODEL)
+    model_attestations: list = []
+    if supports_near_model_attestation(metadata):
+        fetched_model_attestations = await client.fetch_model_attestations(
+            MODEL,
+            signing_algo=SIGNING_ALGO,
         )
+        if not fetched_model_attestations.attestations:
+            raise RuntimeError('Gateway returned no model attestations')
+
+        for attestation in fetched_model_attestations.attestations:
+            model_attestations.append(
+                await verify_model_attestation(
+                    attestation,
+                    fetched_model_attestations.client_binding,
+                )
+            )
     return verified_gateway, tuple(model_attestations)
 
 

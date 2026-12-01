@@ -280,8 +280,8 @@ calls, but omitting the algorithm is not suitable for this three-stage flow.
 
 ```rust,no_run
 use nearai_inference_sdk::{
-    verify_gateway_attestation, verify_model_attestation, AttestationClient,
-    GatewayAttestationFetchOptions, SigningAlgo, VerifiedGatewayAttestation,
+    supports_near_model_attestation, verify_gateway_attestation, verify_model_attestation,
+    AttestationClient, GatewayAttestationFetchOptions, SigningAlgo, VerifiedGatewayAttestation,
     VerifiedModelAttestation,
 };
 
@@ -310,24 +310,28 @@ async fn verify_deployments(
     )
     .await?;
 
-    let fetched_model_attestations = client
-        .fetch_model_attestations(MODEL, Some(SigningAlgo::Ecdsa), None)
-        .await?;
-    if fetched_model_attestations.attestations.is_empty() {
-        return Err(std::io::Error::other("Gateway returned no model attestations").into());
-    }
+    let metadata = client.fetch_model_metadata(MODEL).await?;
+    let mut verified = Vec::new();
+    if supports_near_model_attestation(&metadata) {
+        let fetched_model_attestations = client
+            .fetch_model_attestations(MODEL, Some(SigningAlgo::Ecdsa), None)
+            .await?;
+        if fetched_model_attestations.attestations.is_empty() {
+            return Err(std::io::Error::other("Gateway returned no model attestations").into());
+        }
 
-    let mut verified = Vec::with_capacity(fetched_model_attestations.attestations.len());
-    for attestation in &fetched_model_attestations.attestations {
-        verified.push(
-            verify_model_attestation(
-                attestation,
-                &fetched_model_attestations.client_binding,
-                None,
-                Default::default(),
-            )
-            .await?,
-        );
+        verified = Vec::with_capacity(fetched_model_attestations.attestations.len());
+        for attestation in &fetched_model_attestations.attestations {
+            verified.push(
+                verify_model_attestation(
+                    attestation,
+                    &fetched_model_attestations.client_binding,
+                    None,
+                    Default::default(),
+                )
+                .await?,
+            );
+        }
     }
 
     Ok((

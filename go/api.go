@@ -148,6 +148,10 @@ func (c *AttestationClient) get(ctx context.Context, path string, q url.Values) 
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		body, _ := readResponseBounded(res, 1<<20)
+		if unsupported := mapModelAttestationUnsupported(path, q, res.StatusCode, body); unsupported != nil {
+			return nil, "", unsupported
+		}
 		return nil, "", &Error{
 			Code:      "api.http_status",
 			Details:   map[string]any{"status": res.StatusCode},
@@ -189,6 +193,37 @@ func optionsQuery(o FetchOptions) (url.Values, error) {
 		q.Set("signing_address", o.SigningAddress)
 	}
 	return q, nil
+}
+
+// SupportsNearModelAttestation reports whether NEAR model attestation reports
+// are expected for a catalog entry.
+func SupportsNearModelAttestation(metadata ModelMetadata) bool {
+	return metadata.ProviderType == "vllm" && metadata.AttestationSupported
+}
+
+func mapModelAttestationUnsupported(path string, q url.Values, status int, body []byte) *Error {
+	if status != http.StatusServiceUnavailable || !strings.HasPrefix(path, "attestation/report") {
+		return nil
+	}
+	if q.Get("model") == "" {
+		return nil
+	}
+	var parsed struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return nil
+	}
+	if parsed.Error.Type != "provider_error" || !strings.Contains(parsed.Error.Message, "attestation reports") {
+		return nil
+	}
+	return &Error{
+		Code:    "api.model_attestation_unsupported",
+		Details: map[string]any{"providerMessage": parsed.Error.Message},
+	}
 }
 
 func (c *AttestationClient) FetchModelMetadata(ctx context.Context, model string) (ModelMetadata, error) {

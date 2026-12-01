@@ -3,7 +3,7 @@ use crate::types::{
     AttestationEventLog, AttestationEvidence, CompletionSignature, CompletionSignatureKind,
     FetchedGatewayAttestation, FetchedModelAttestations, GatewayAttestation,
     GatewayAttestationFetchOptions, GatewayClientBinding, ModelAttestation, ModelClientBinding,
-    SigningAlgo, SigningIdentity, VerifiedModelAttestation,
+    ModelMetadata, SigningAlgo, SigningIdentity, VerifiedModelAttestation,
 };
 use crate::util::{decode_hex, generate_nonce, require_hex_length, sha256};
 use reqwest::{
@@ -21,6 +21,11 @@ pub const DEFAULT_NEAR_AI_CLOUD_BASE_URL: &str = "https://cloud-api.near.ai/v1";
 
 /// Set this on model-attestation requests to reject aliases before dispatch.
 pub const NO_ALIASING_HEADER: &str = "x-no-aliasing";
+
+/// Return whether NEAR model attestation reports are expected for a model.
+pub fn supports_near_model_attestation(metadata: &ModelMetadata) -> bool {
+    metadata.provider_type == "vllm" && metadata.attestation_supported
+}
 
 /// Client for retrieving attestation evidence and completion signatures from
 /// NEAR AI Cloud.
@@ -423,11 +428,36 @@ async fn get_cloud_api_response(
         reason: ApiTransportReason::ResponseBody,
     })?;
     if !(200..300).contains(&status) {
+        if let Some(error) = map_model_attestation_unsupported(resource, status, &body) {
+            return Err(error);
+        }
         return Err(ApiError::HttpStatus { resource, status });
     }
     Ok(CloudApiResponse {
         body,
         peer_spki_fingerprint,
+    })
+}
+
+fn map_model_attestation_unsupported(
+    resource: ApiResource,
+    status: u16,
+    body: &str,
+) -> Option<ApiError> {
+    if resource != ApiResource::ModelAttestation || status != 503 {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    let error = parsed.get("error")?;
+    if error.get("type")?.as_str()? != "provider_error" {
+        return None;
+    }
+    let message = error.get("message")?.as_str()?;
+    if !message.contains("attestation reports") {
+        return None;
+    }
+    Some(ApiError::ModelAttestationUnsupported {
+        provider_message: message.to_owned(),
     })
 }
 

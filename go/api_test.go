@@ -71,6 +71,41 @@ func TestSignatureAPIErrorBoundaries(t *testing.T) {
 	}
 }
 
+func TestSupportsNearModelAttestation(t *testing.T) {
+	cases := []struct {
+		metadata ModelMetadata
+		want     bool
+	}{
+		{ModelMetadata{ProviderType: "external"}, false},
+		{ModelMetadata{ProviderType: "tinfoil", AttestationSupported: true}, false},
+		{ModelMetadata{ProviderType: "vllm", AttestationSupported: true}, true},
+		{ModelMetadata{ProviderType: "vllm"}, false},
+	}
+	for _, c := range cases {
+		if SupportsNearModelAttestation(c.metadata) != c.want {
+			t.Fatalf("%+v: got %v, want %v", c.metadata, !c.want, c.want)
+		}
+	}
+}
+
+func TestModelAttestationProvider503IsNotRetryable(t *testing.T) {
+	body := []byte(`{"error":{"message":"Provider error: No provider found that supports attestation reports for model: openai/gpt-5","type":"provider_error"}}`)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write(body)
+	}))
+	defer server.Close()
+	client, err := NewAttestationClient(ClientOptions{BaseURL: server.URL + "/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.FetchModelAttestations(context.Background(), "openai/gpt-5", FetchOptions{})
+	requireCode(t, err, "api.model_attestation_unsupported")
+	if err.(*Error).Retryable {
+		t.Fatal("provider 503 for unsupported model attestation must not be retryable")
+	}
+}
+
 func TestHTTPStatusRetryabilityDependsOnResource(t *testing.T) {
 	for _, status := range []int{400, 401, 404, 408, 425, 429, 500} {
 		t.Run(itoa(status), func(t *testing.T) {

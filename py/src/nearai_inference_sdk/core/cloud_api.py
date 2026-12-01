@@ -66,7 +66,14 @@ __all__ = [
     'AttestationClient',
     'find_model_attestation_for_signature',
     'find_model_attestations_for_signature',
+    'supports_near_model_attestation',
 ]
+
+
+def supports_near_model_attestation(metadata: ModelMetadata) -> bool:
+    """Return whether NEAR model attestation reports are expected for a model."""
+
+    return metadata.provider_type == 'vllm' and metadata.attestation_supported
 
 
 @dataclass(frozen=True)
@@ -174,6 +181,11 @@ class _ApiClient:
                 cause=error,
             ) from error
         if not response.ok:
+            unsupported = _model_attestation_unsupported_failure(
+                resource, response.status, response.text()
+            )
+            if unsupported is not None:
+                raise unsupported
             raise api_failure(
                 'api.http_status',
                 {'resource': resource, 'status': response.status},
@@ -672,6 +684,29 @@ def _invalid_response(
         'api.invalid_response',
         {'path': path, 'expected': expected, 'actual': _describe_value(value)},
         cause=cause,
+    )
+
+
+def _model_attestation_unsupported_failure(
+    resource: str, status: int, body: str
+) -> ApiError | None:
+    if resource != 'model_attestation' or status != 503:
+        return None
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    error = parsed.get('error')
+    if not isinstance(error, dict) or error.get('type') != 'provider_error':
+        return None
+    message = error.get('message')
+    if not isinstance(message, str) or 'attestation reports' not in message:
+        return None
+    return api_failure(
+        'api.model_attestation_unsupported',
+        {'providerMessage': message},
     )
 
 

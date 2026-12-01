@@ -11,6 +11,7 @@ from .core.cloud_api import (
     AttestationClient,
     find_model_attestation_for_signature,
     find_model_attestations_for_signature,
+    supports_near_model_attestation,
 )
 from .core.compose_manager_provenance import (
     verify_compose_manager_deployment_image_provenance,
@@ -156,6 +157,7 @@ __all__ = [
     'InferenceClient',
     'MeasuredDeployment',
     'ModelAttestation',
+    'supports_near_model_attestation',
     'ModelAttestationPolicy',
     'ModelAttestationVerifiers',
     'ModelClientBinding',

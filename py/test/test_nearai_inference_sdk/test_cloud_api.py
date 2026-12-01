@@ -17,6 +17,7 @@ from nearai_inference_sdk import (
     DirectInferenceClient,
     InferenceClient,
     MeasuredDeployment,
+    ModelMetadata,
     OhttpAttestation,
     RuntimeMeasurements,
     SigningIdentity,
@@ -1086,6 +1087,52 @@ async def test_model_attestation_fetch_checks_every_nonce(
     with pytest.raises(ApiError) as nonce_error:
         await cloud_client().fetch_model_attestations('canonical-model')
     assert nonce_error.value.failure.code == 'api.nonce_mismatch'
+
+
+@pytest.mark.parametrize(
+    ('metadata', 'expected'),
+    [
+        (ModelMetadata(provider_type='external', attestation_supported=False), False),
+        (ModelMetadata(provider_type='tinfoil', attestation_supported=True), False),
+        (ModelMetadata(provider_type='vllm', attestation_supported=True), True),
+        (ModelMetadata(provider_type='vllm', attestation_supported=False), False),
+    ],
+)
+def test_supports_near_model_attestation(
+    metadata: ModelMetadata, expected: bool
+) -> None:
+    from nearai_inference_sdk.core.cloud_api import supports_near_model_attestation
+
+    assert supports_near_model_attestation(metadata) is expected
+
+
+async def test_model_attestation_provider_503_is_not_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = json.dumps(
+        {
+            'error': {
+                'message': (
+                    'Provider error: No provider found that supports '
+                    'attestation reports for model: openai/gpt-5'
+                ),
+                'type': 'provider_error',
+            }
+        }
+    ).encode()
+
+    async def provider_503(_: str, __: Mapping[str, str]) -> FetchResponse:
+        return FetchResponse(status=503, body=body)
+
+    use_fake_cloud_api_fetch(monkeypatch, provider_503)
+
+    with pytest.raises(ApiError) as raised:
+        await cloud_client().fetch_model_attestations('openai/gpt-5')
+
+    failure = raised.value.failure
+    assert failure.code == 'api.model_attestation_unsupported'
+    assert not failure.retryable
+    assert 'attestation reports' in str(failure.details['providerMessage'])
 
 
 async def test_non_utf8_success_response_is_an_api_error(
