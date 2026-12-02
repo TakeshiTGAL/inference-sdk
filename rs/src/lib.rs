@@ -69,7 +69,7 @@ pub use direct::{
 pub use inference::{
     AttestationVerificationResult, ByteStream, DeploymentPolicy, GatewayVerificationOptions,
     InferenceClient, InferenceClientOptions, InferenceResponse, ModelVerificationOptions,
-    VerifiedCompletionAttestation, VerifiedCompletionResult,
+    VerifiedCompletionAttestation, VerifiedCompletionResult, VerifyOptions,
 };
 pub use ohttp::{create_ohttp_client, verify_ohttp_key_config, OhttpClient};
 
