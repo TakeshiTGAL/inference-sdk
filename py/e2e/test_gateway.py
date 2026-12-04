@@ -11,6 +11,7 @@ from e2e.helpers import required_env, retry_receipt, same_signer, selected_model
 from nearai_inference_sdk import (
     AttestationClient,
     AttestationVerificationResult,
+    E2eeVersion,
     InferenceClient,
     ModelAttestationPolicy,
     ModelVerificationOptions,
@@ -28,20 +29,35 @@ from nearai_inference_sdk import (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ('e2ee', 'signing_algo', 'ohttp'),
+    ('e2ee', 'signing_algo', 'ohttp', 'e2ee_version'),
     [
-        (False, 'ed25519', False),
-        (True, 'ed25519', False),
-        (True, 'ecdsa', False),
-        (True, 'ed25519', True),
+        (False, 'ed25519', False, 3),
+        (True, 'ed25519', False, 3),
+        (True, 'ecdsa', False, 3),
+        (True, 'ed25519', True, 3),
+        (True, 'ed25519', False, 4),
+        (True, 'ecdsa', False, 4),
+        (True, 'ed25519', True, 4),
     ],
-    ids=['unencrypted', 'ed25519-e2ee', 'ecdsa-e2ee', 'ohttp-e2ee'],
+    ids=[
+        'unencrypted',
+        'ed25519-e2ee',
+        'ecdsa-e2ee',
+        'ohttp-e2ee',
+        'ed25519-e2ee-v4',
+        'ecdsa-e2ee-v4',
+        'ohttp-e2ee-v4',
+    ],
 )
 @pytest.mark.parametrize('official', [False, True])
 async def test_inference_client_verifies_json_and_streams(
-    e2ee: bool, signing_algo: SigningAlgo, ohttp: bool, official: bool
+    e2ee: bool,
+    signing_algo: SigningAlgo,
+    ohttp: bool,
+    e2ee_version: E2eeVersion,
+    official: bool,
 ) -> None:
-    for model in selected_models('chat', 'near'):
+    for index, model in enumerate(selected_models('chat', 'near')):
         async with (
             asyncio.timeout(180),
             InferenceClient(
@@ -49,6 +65,7 @@ async def test_inference_client_verifies_json_and_streams(
                 base_url=required_env('NEARAI_BASE_URL'),
                 signing_algo=signing_algo,
                 e2ee=e2ee,
+                e2ee_version=e2ee_version,
                 ohttp=ohttp,
                 model_verification=ModelVerificationOptions(
                     policy=ModelAttestationPolicy(gpu_evidence='required'),
@@ -64,7 +81,7 @@ async def test_inference_client_verifies_json_and_streams(
             # Explicit preflight shares its verified session with both Chat calls.
             preflight = await inference_client.verify(model)
             for stream in (False, True):
-                await verify_client_chat(
+                receipt = await verify_client_chat(
                     inference_client,
                     external.chat if official else inference_client.chat,
                     model,
@@ -72,6 +89,13 @@ async def test_inference_client_verifies_json_and_streams(
                     stream,
                     preflight=preflight,
                 )
+                if e2ee_version == 4 or (
+                    index == 0
+                    and e2ee
+                    and signing_algo == 'ed25519'
+                    and not (official or ohttp)
+                ):
+                    assert receipt.signature_kind == 'provider_tee'
 
 
 @pytest.mark.asyncio

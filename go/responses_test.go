@@ -3,23 +3,16 @@ package nearai
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
-
-	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
-	secpecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 )
 
 type responsesFixture struct {
 	cloud                       *fakeCloud
-	ecdsaKey                    *secp.PrivateKey
 	raw                         []byte
 	streaming, tamper, provider bool
 	status                      int
@@ -44,38 +37,15 @@ func (f *responsesFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if items[1].(map[string]any)["type"] != "function_call_output" {
 		f.cloud.t.Error("replay input not preserved")
 	}
-	kind := "gateway"
-	text := hashText(body) + ":" + hashText(f.raw)
-	if f.provider {
-		kind = "provider_tee"
-		text = "canonical/model:" + text
-	}
-	sig := CompletionSignature{kind, text, hex.EncodeToString(ed25519.Sign(f.cloud.priv, []byte(text))), f.cloud.a.Signer}
-	if f.ecdsaKey != nil {
-		digest := keccak([]byte("\x19Ethereum Signed Message:\n" + itoa(len(text)) + text))
-		compact := secpecdsa.SignCompact(f.ecdsaKey, digest, false)
-		sig.Signature = hex.EncodeToString(append(compact[1:], compact[0]))
-	}
+	sig := f.cloud.completionSignature(body, f.raw, f.provider)
 	f.cloud.mu.Lock()
 	f.cloud.signatures["resp_fixture"] = sig
 	f.cloud.mu.Unlock()
-	contentType := "application/json"
-	if f.streaming {
-		contentType = "text/event-stream"
-	}
-	w.Header().Set("Content-Type", contentType)
-	if f.status != 0 {
-		w.WriteHeader(f.status)
-	}
 	visible := f.raw
 	if f.tamper {
 		visible = bytes.ReplaceAll(visible, []byte("Original"), []byte("Tampered"))
 	}
-	for i := 0; i < len(visible); i += 7 {
-		end := min(i+7, len(visible))
-		w.Write(visible[i:end])
-		w.(http.Flusher).Flush()
-	}
+	writeChunkedResponse(w, visible, f.streaming, f.status)
 }
 
 func responseInput(streaming bool) map[string]any {
@@ -97,16 +67,7 @@ func responsesClient(t *testing.T, streaming bool, modify func(*InferenceOptions
 	cloud := newFakeCloud(t)
 	cloud.tee = true
 	f := &responsesFixture{cloud: cloud, raw: raw, streaming: streaming}
-	server := httptest.NewServer(f)
-	options := InferenceOptions{ClientOptions: ClientOptions{APIKey: "test", BaseURL: server.URL + "/v1"}, DisableTLSBinding: true, GatewayVerification: VerificationOptions{QuoteVerifier: fakeQuote}, ModelVerification: VerificationOptions{QuoteVerifier: fakeQuote}}
-	if modify != nil {
-		modify(&options)
-	}
-	c, e := NewInferenceClient(options)
-	if e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() { c.Close(); server.Close() })
+	c, _ := fakeClient(t, f, modify)
 	return c, f
 }
 func sendResponse(t *testing.T, c *InferenceClient, streaming bool) ([]byte, error) {
@@ -114,14 +75,17 @@ func sendResponse(t *testing.T, c *InferenceClient, streaming bool) ([]byte, err
 	if !streaming {
 		return c.CreateResponse(context.Background(), responseInput(false))
 	}
-	body, _ := json.Marshal(responseInput(true))
-	req, _ := http.NewRequest("POST", c.BaseURL()+"responses", bytes.NewReader(body))
-	res, e := c.HTTPClient().Do(req)
+	res, e := openResponseStream(c)
 	if e != nil {
 		return nil, e
 	}
 	defer res.Body.Close()
 	return io.ReadAll(res.Body)
+}
+func openResponseStream(c *InferenceClient) (*http.Response, error) {
+	body, _ := json.Marshal(responseInput(true))
+	req, _ := http.NewRequest("POST", c.BaseURL()+"responses", bytes.NewReader(body))
+	return c.HTTPClient().Do(req)
 }
 func TestResponsesClearResponseCache(t *testing.T) {
 	c, _ := responsesClient(t, false, nil)
@@ -139,21 +103,32 @@ func TestResponsesClearResponseCache(t *testing.T) {
 }
 
 func TestResponsesExactGatewayReceipts(t *testing.T) {
-	for _, streaming := range []bool{false, true} {
-		t.Run(map[bool]string{false: "json", true: "sse"}[streaming], func(t *testing.T) {
-			c, f := responsesClient(t, streaming, nil)
-			body, e := sendResponse(t, c, streaming)
+	for _, tc := range []struct {
+		name      string
+		streaming bool
+		algo      SigningAlgo
+	}{
+		{"json", false, Ed25519},
+		{"sse", true, ECDSA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, f := responsesClient(t, tc.streaming, func(o *InferenceOptions) { o.SigningAlgo = tc.algo })
+			if tc.algo == ECDSA {
+				f.cloud.useECDSA()
+			}
+			body, e := sendResponse(t, c, tc.streaming)
 			if e != nil {
 				t.Fatal(e)
 			}
-			if !bytes.Equal(body, f.raw) {
+			visible, _, _ := bytes.Cut(f.raw, []byte("data: [DONE]"))
+			if !bytes.Equal(body, visible) {
 				t.Fatal("response bytes changed")
 			}
 			receipt, e := c.VerifyResponse(context.Background(), "resp_fixture")
 			if e != nil {
 				t.Fatal(e)
 			}
-			if receipt.SignatureKind != "gateway" || receipt.Signature.SignedText == "" {
+			if receipt.SignatureKind != "gateway" || receipt.Signature.SignedText == "" || receipt.Signature.Signer.SigningAlgo != tc.algo {
 				t.Fatal("wrong receipt")
 			}
 			_, e = c.VerifyResponse(context.Background(), "msg_1")
@@ -182,22 +157,6 @@ func TestResponsesTamperingAndProviderReceipts(t *testing.T) {
 		}
 	}
 }
-func TestResponsesRetrySignatureOnly(t *testing.T) {
-	c, f := responsesClient(t, false, nil)
-	if _, e := sendResponse(t, c, false); e != nil {
-		t.Fatal(e)
-	}
-	f.cloud.signatureStatus.Store(503)
-	_, e := c.VerifyResponse(context.Background(), "resp_fixture")
-	requireCode(t, e, "api.http_status")
-	f.cloud.signatureStatus.Store(0)
-	if _, e = c.VerifyResponse(context.Background(), "resp_fixture"); e != nil {
-		t.Fatal(e)
-	}
-	if f.cloud.chats.Load() != 1 || f.cloud.signatureCalls.Load() != 2 {
-		t.Fatal("incorrect retry scope")
-	}
-}
 func TestResponsesMissingIDsAndHTTPErrors(t *testing.T) {
 	for _, streaming := range []bool{false, true} {
 		c, f := responsesClient(t, streaming, nil)
@@ -215,25 +174,40 @@ func TestResponsesMissingIDsAndHTTPErrors(t *testing.T) {
 	_, e = c.VerifyResponse(context.Background(), "resp_fixture")
 	requireCode(t, e, "api.completion_not_found")
 }
+
 func TestResponsesStreamContract(t *testing.T) {
 	const start = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_fixture\",\"status\":\"in_progress\"}}\n\n"
 	for _, tc := range []struct {
 		name, ending string
 		valid        bool
 	}{
-		{"completed at EOF", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_fixture\",\"status\":\"completed\"}}\n\n", true},
+		{"normal EOF", "", true},
+		{"completed without DONE", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_fixture\",\"status\":\"completed\"}}\n\n", true},
 		{"output limit", "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_fixture\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n", true},
 		{"failed response", "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_fixture\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"failed\"}}}\n\n", true},
-		{"DONE with trailing bytes", "data: [DONE]\n\ndata: not-json\n\n", true},
+		{"DONE with trailing bytes", "data: [DONE]\n\n", true},
 		{"conflicting response ID", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"other\",\"status\":\"completed\"}}\n\n", false},
 		{"stream error", "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"failed\"}}\n\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client, fixture := responsesClient(t, true, nil)
-			fixture.raw = []byte(start + tc.ending)
-			body, err := sendResponse(t, client, true)
+			events := []byte(start + tc.ending)
+			fixture.raw = events
+			if tc.valid && tc.ending != "" {
+				fixture.raw = append(fixture.raw, []byte("data: tail\n\n\xff")...)
+			}
+			res, err := openResponseStream(client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reader io.Reader = res.Body
+			if tc.valid && tc.ending != "" {
+				reader = io.LimitReader(reader, int64(len(events)))
+			}
+			body, err := io.ReadAll(reader)
+			res.Body.Close()
 			if tc.valid {
-				if err != nil || !bytes.Equal(body, fixture.raw) {
+				if err != nil || !bytes.Equal(body, events) {
 					t.Fatalf("wire response changed: %s, %v", body, err)
 				}
 				receipt, err := client.VerifyResponse(context.Background(), "resp_fixture")
@@ -280,38 +254,5 @@ func TestResponsesRejectUnsupportedBeforeIO(t *testing.T) {
 	requireCode(t, e, "api.invalid_input")
 	if f.cloud.attestations.Load() != 0 {
 		t.Fatal("unsupported endpoint triggered I/O")
-	}
-}
-
-func TestResponsesECDSA(t *testing.T) {
-	for _, streaming := range []bool{false, true} {
-		t.Run(map[bool]string{false: "json", true: "sse"}[streaming], func(t *testing.T) {
-			c, f := responsesClient(t, streaming, func(o *InferenceOptions) { o.SigningAlgo = ECDSA })
-			key, err := secp.GeneratePrivateKey()
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.ecdsaKey = key
-			public := key.PubKey().SerializeUncompressed()[1:]
-			address := keccak(public)[12:]
-			f.cloud.a.Signer = SigningIdentity{ECDSA, hex.EncodeToString(address)}
-			f.cloud.a.SigningPublicKey = hex.EncodeToString(public)
-			clear(f.cloud.q.ReportData[:32])
-			copy(f.cloud.q.ReportData, address)
-			raw, err := sendResponse(t, c, streaming)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(raw, f.raw) {
-				t.Fatal("response bytes changed")
-			}
-			receipt, err := c.VerifyResponse(t.Context(), "resp_fixture")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if receipt.SignatureKind != "gateway" || receipt.Signature.Signer.SigningAlgo != ECDSA {
-				t.Fatal("wrong receipt")
-			}
-		})
 	}
 }

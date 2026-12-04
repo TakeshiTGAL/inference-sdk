@@ -39,7 +39,7 @@ pub struct ComposeManagerAction {
     pub extra: BTreeMap<String, ComposeManagerActionValue>,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
 pub struct ComposeManagerAttestation {
     pub actions: Vec<ComposeManagerAction>,
     pub actions_hash: String,
@@ -52,7 +52,6 @@ pub struct ComposeManagerAttestation {
 }
 
 /// Actions authenticated under the same measured configuration as a model report.
-/// Matching configuration does not establish a unique CVM identity or action success.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedComposeManagerAttestation {
     pub actions: Vec<ComposeManagerAction>,

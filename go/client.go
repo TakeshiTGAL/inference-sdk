@@ -77,6 +77,9 @@ func newInferenceClient(o InferenceOptions, direct bool) (*InferenceClient, erro
 	if (o.SigningAlgo != Ed25519 && o.SigningAlgo != ECDSA) || (o.OHTTP && o.SigningAlgo != Ed25519) {
 		return nil, failure("api.invalid_input", nil)
 	}
+	if o.E2EEVersion != 0 && o.E2EEVersion != E2EEVersion3 && o.E2EEVersion != E2EEVersion4 {
+		return nil, failure("api.invalid_input", nil)
+	}
 	a, e := newAPIClient(o.ClientOptions, direct)
 	if e != nil {
 		return nil, e
@@ -196,7 +199,12 @@ func cloneResult(r AttestationVerificationResult) AttestationVerificationResult 
 }
 
 func (c *InferenceClient) Verify(ctx context.Context, model string) (AttestationVerificationResult, error) {
-	s, e := c.getSession(ctx, model)
+	return c.VerifyWithOptions(ctx, model, VerifyOptions{})
+}
+
+// VerifyWithOptions verifies a model's deployment with the requested cache behavior.
+func (c *InferenceClient) VerifyWithOptions(ctx context.Context, model string, options VerifyOptions) (AttestationVerificationResult, error) {
+	s, e := c.getSessionWithOptions(ctx, model, options)
 	if e != nil {
 		return AttestationVerificationResult{}, e
 	}
@@ -204,6 +212,10 @@ func (c *InferenceClient) Verify(ctx context.Context, model string) (Attestation
 }
 
 func (c *InferenceClient) getSession(ctx context.Context, model string) (*session, error) {
+	return c.getSessionWithOptions(ctx, model, VerifyOptions{})
+}
+
+func (c *InferenceClient) getSessionWithOptions(ctx context.Context, model string, options VerifyOptions) (*session, error) {
 	key := model
 
 	if model == "" {
@@ -217,7 +229,7 @@ func (c *InferenceClient) getSession(ctx context.Context, model string) (*sessio
 		c.mu.Unlock()
 		return nil, failure("api.client_closed", nil)
 	}
-	if s := c.sessions[key]; s != nil && time.Now().Before(s.expires) {
+	if s := c.sessions[key]; !options.ForceRefresh && s != nil && time.Now().Before(s.expires) {
 		c.mu.Unlock()
 		return s, nil
 	}
@@ -494,7 +506,7 @@ func (c *InferenceClient) RoundTrip(req *http.Request) (*http.Response, error) {
 			cancel()
 			return nil, failure("policy.model_attestation_required", nil)
 		}
-		prepared, e = PrepareE2EEChatRequest(r, E2EEModelKey{c.options.SigningAlgo, s.selected.SigningPublicKey})
+		prepared, e = PrepareE2EEChatRequestWithVersion(r, E2EEModelKey{c.options.SigningAlgo, s.selected.SigningPublicKey}, c.options.E2EEVersion)
 		if e != nil {
 			stop()
 			cancel()
@@ -528,20 +540,23 @@ func (c *InferenceClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return response, nil
 	}
-	streaming := strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream")
+	mediaType := mediaTypeEssence(response.Header.Get("Content-Type"))
+	streaming := mediaType == "text/event-stream"
+	if prepared != nil && prepared.version == E2EEVersion4 {
+		if prepared.v4OuterStream && !streaming {
+			source.Close()
+			return nil, failure("e2ee.decryption_failed", nil)
+		}
+		if !prepared.v4OuterStream && (streaming || mediaType != "application/json") {
+			source.Close()
+			return nil, failure("e2ee.decryption_failed", nil)
+		}
+	}
 	if !streaming {
 		defer source.Close()
 		wire, e := io.ReadAll(source)
 		if e != nil {
 			return nil, e
-		}
-		obj, e := decodeObject(wire)
-		if e != nil {
-			return nil, e
-		}
-		id, ok := obj["id"].(string)
-		if !ok || id == "" {
-			return nil, failure("api.invalid_response", nil)
 		}
 		visible := wire
 		if prepared != nil {
@@ -549,6 +564,14 @@ func (c *InferenceClient) RoundTrip(req *http.Request) (*http.Response, error) {
 			if e != nil {
 				return nil, e
 			}
+		}
+		obj, e := decodeObject(visible)
+		if e != nil {
+			return nil, e
+		}
+		id, ok := obj["id"].(string)
+		if !ok || id == "" {
+			return nil, failure("api.invalid_response", nil)
 		}
 		if e = c.register(id, body, wire, s, gatewayOnly, generation); e != nil {
 			return nil, e
@@ -561,7 +584,7 @@ func (c *InferenceClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	capture := &captureReader{ReadCloser: source}
 	id := ""
 	failed := false
-	messageStarted, messageStopped := false, false
+	messageStarted, terminalEventSeen := false, false
 	observe := func(record []byte, data, event string, hasEvent bool) error {
 		if messages && (!completeSSERecord(record) || event == "error" || data == "[DONE]") {
 			return failure("api.invalid_response", nil)
@@ -585,11 +608,11 @@ func (c *InferenceClient) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			if messages {
 				kind, _ := obj["type"].(string)
-				if kind == "" || (hasEvent && event != kind) || messageStopped {
+				if kind == "" || (hasEvent && event != kind) {
 					return failure("api.invalid_response", nil)
 				}
 				if kind == "message_stop" {
-					messageStopped = true
+					terminalEventSeen = true
 				}
 				if kind == "message_start" {
 					if messageStarted {
@@ -608,6 +631,10 @@ func (c *InferenceClient) RoundTrip(req *http.Request) (*http.Response, error) {
 				if !exists {
 					return nil
 				}
+				switch obj["type"] {
+				case "response.completed", "response.incomplete", "response.failed":
+					terminalEventSeen = true
+				}
 				obj, _ = response.(map[string]any)
 			} else if _, exists := obj["id"]; !exists {
 				return nil
@@ -621,23 +648,48 @@ func (c *InferenceClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil
 	}
 	finish := func() error {
-		if failed || id == "" || (messages && !messageStopped) {
+		if failed || id == "" || (messages && !terminalEventSeen) {
 			return failure("api.invalid_response", nil)
 		}
 		return c.register(id, body, capture.body.Bytes(), s, gatewayOnly, generation)
 	}
 	events := &sseReader{
 		source: capture, reader: bufio.NewReader(capture), observe: observe,
-		terminal: func() bool { return messages && messageStopped },
+		terminal: func() bool { return terminalEventSeen },
 		finish:   finish,
 	}
 	if prepared != nil {
-		events.decrypt = prepared.transformSSE
+		if prepared.version == E2EEVersion4 {
+			dec, decFinish, getStreamID := prepared.newV4SSEDecryptor()
+			events.observe = nil
+			events.decrypt = dec
+			events.strictTail = true
+			events.finish = func() error {
+				if err := decFinish(); err != nil {
+					return err
+				}
+				streamID := getStreamID()
+				if streamID == "" {
+					return failure("api.invalid_response", nil)
+				}
+				return c.register(streamID, body, capture.body.Bytes(), s, gatewayOnly, generation)
+			}
+		} else {
+			dec, _ := prepared.newSSEDecryptor()
+			events.decrypt = dec
+		}
 	}
 	response.Body = events
 	removeBodyHeaders(response.Header)
 	response.ContentLength = -1
 	return response, nil
+}
+
+func mediaTypeEssence(contentType string) string {
+	if idx := strings.IndexByte(contentType, ';'); idx >= 0 {
+		contentType = contentType[:idx]
+	}
+	return strings.TrimSpace(strings.ToLower(contentType))
 }
 
 type cancelBody struct {
@@ -782,7 +834,7 @@ func (c *InferenceClient) CreateResponse(ctx context.Context, request any) (json
 }
 
 // CreateMessage sends an Anthropic Messages request and captures a Gateway receipt.
-// For streaming, send POST messages with HTTPClient and consume the full body.
+// For streaming, send POST messages with HTTPClient and read through message_stop.
 func (c *InferenceClient) CreateMessage(ctx context.Context, request any) (json.RawMessage, error) {
 	return c.createJSON(ctx, "messages", request)
 }

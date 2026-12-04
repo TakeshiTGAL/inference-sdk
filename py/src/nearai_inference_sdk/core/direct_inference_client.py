@@ -12,11 +12,10 @@ from ..types.direct import (
     VerifiedDirectCompletionResult,
     VerifiedDirectModelAttestation,
 )
-from ..types.e2ee import E2eeModelKey
+from ..types.e2ee import E2eeModelKey, E2eeVersion
 from ..types.inference_client import DeploymentPolicy, ModelVerificationOptions
 from ..utils.common import hex_to_bytes
 from ..utils.errors import verification_failure
-from ..utils.fetch import FetchResponse
 from .attestation_direct import verify_direct_model_attestations
 from .chat import _parse_signature_hex, verify_model_response
 from .direct_api import DirectAttestationClient
@@ -40,14 +39,6 @@ class _DirectSessionAttestationClient(DirectAttestationClient):
         super().__init__(base_url, api_key=api_key, headers=headers)
         self._http_client = client
 
-    async def _fetch(
-        self, url: str, *, headers: Mapping[str, str], _capture_peer_spki: bool = False
-    ) -> FetchResponse:
-        response = await self._http_client.get(url, headers=headers)
-        return FetchResponse(
-            status=response.status_code, body=response.content, headers=response.headers
-        )
-
 
 class DirectInferenceClient(
     _VerifiedInferenceClient[
@@ -67,6 +58,7 @@ class DirectInferenceClient(
         api_key: str | None = None,
         headers: Mapping[str, str] | None = None,
         e2ee: bool = False,
+        e2ee_version: E2eeVersion = 3,
         ohttp: bool = False,
         signing_algo: SigningAlgo = 'ed25519',
         attestation_cache_time_to_live_ms: float = DEFAULT_CACHE_TIME_TO_LIVE_MS,
@@ -79,6 +71,7 @@ class DirectInferenceClient(
             base_url=base_url,
             headers=headers,
             e2ee=e2ee,
+            e2ee_version=e2ee_version,
             ohttp=ohttp,
             signing_algo=signing_algo,
             attestation_cache_time_to_live_ms=attestation_cache_time_to_live_ms,

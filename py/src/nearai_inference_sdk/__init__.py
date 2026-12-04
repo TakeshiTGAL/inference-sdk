@@ -21,7 +21,7 @@ from .core.direct_inference_client import (
     DirectInferenceClient,
     verify_direct_model_response,
 )
-from .core.e2ee_request import prepare_e2ee_chat_request
+from .core.e2ee_request import prepare_e2ee_chat_request, prepare_e2ee_v4_request
 from .core.inference_client import InferenceClient
 from .core.ohttp import create_ohttp_client
 from .core.ohttp_attestation import verify_ohttp_key_config
@@ -69,7 +69,12 @@ from .types.direct import (
     VerifiedDirectModelAttestation,
     VerifiedDirectModelAttestations,
 )
-from .types.e2ee import E2eeModelKey, PreparedE2eeChatRequest
+from .types.e2ee import (
+    E2eeModelKey,
+    E2eeV4EndpointPath,
+    E2eeVersion,
+    PreparedE2eeChatRequest,
+)
 from .types.inference_client import (
     AttestationVerificationResult,
     DeploymentPolicy,
@@ -145,6 +150,8 @@ __all__ = [
     'DirectModelVerificationOptions',
     'DirectTlsBinding',
     'E2eeModelKey',
+    'E2eeV4EndpointPath',
+    'E2eeVersion',
     'FetchedDirectModelAttestations',
     'FetchedGatewayAttestation',
     'FetchedModelAttestations',
@@ -199,6 +206,7 @@ __all__ = [
     'find_model_attestations_for_signature',
     'get_sdk_error',
     'prepare_e2ee_chat_request',
+    'prepare_e2ee_v4_request',
     'supports_near_model_attestation',
     'verify_compose_manager_deployment_image_provenance',
     'verify_deployment_image_provenance',
