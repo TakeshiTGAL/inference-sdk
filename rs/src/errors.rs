@@ -107,11 +107,6 @@ pub enum ApiError {
         provider_error_code: String,
         provider_message: String,
     },
-
-    #[error(
-        "this model does not publish NEAR model attestation ({provider_message})"
-    )]
-    ModelAttestationUnsupported { provider_message: String },
 }
 
 impl ApiError {
@@ -132,7 +127,6 @@ impl ApiError {
                 "api.ambiguous_model_attestation_signer"
             }
             Self::CompletionSignatureUnavailable { .. } => "api.completion_signature_unavailable",
-            Self::ModelAttestationUnsupported { .. } => "api.model_attestation_unsupported",
         }
     }
 

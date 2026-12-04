@@ -1106,7 +1106,7 @@ def test_supports_near_model_attestation(
     assert supports_near_model_attestation(metadata) is expected
 
 
-async def test_model_attestation_provider_503_is_not_retryable(
+async def test_model_attestation_provider_503_stays_retryable_http_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     body = json.dumps(
@@ -1130,9 +1130,9 @@ async def test_model_attestation_provider_503_is_not_retryable(
         await cloud_client().fetch_model_attestations('openai/gpt-5')
 
     failure = raised.value.failure
-    assert failure.code == 'api.model_attestation_unsupported'
-    assert not failure.retryable
-    assert 'attestation reports' in str(failure.details['providerMessage'])
+    assert failure.code == 'api.http_status'
+    assert failure.details['status'] == 503
+    assert failure.retryable
 
 
 async def test_non_utf8_success_response_is_an_api_error(

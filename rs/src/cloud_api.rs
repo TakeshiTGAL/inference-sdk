@@ -428,36 +428,11 @@ async fn get_cloud_api_response(
         reason: ApiTransportReason::ResponseBody,
     })?;
     if !(200..300).contains(&status) {
-        if let Some(error) = map_model_attestation_unsupported(resource, status, &body) {
-            return Err(error);
-        }
         return Err(ApiError::HttpStatus { resource, status });
     }
     Ok(CloudApiResponse {
         body,
         peer_spki_fingerprint,
-    })
-}
-
-fn map_model_attestation_unsupported(
-    resource: ApiResource,
-    status: u16,
-    body: &str,
-) -> Option<ApiError> {
-    if resource != ApiResource::ModelAttestation || status != 503 {
-        return None;
-    }
-    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
-    let error = parsed.get("error")?;
-    if error.get("type")?.as_str()? != "provider_error" {
-        return None;
-    }
-    let message = error.get("message")?.as_str()?;
-    if !message.contains("attestation reports") {
-        return None;
-    }
-    Some(ApiError::ModelAttestationUnsupported {
-        provider_message: message.to_owned(),
     })
 }
 

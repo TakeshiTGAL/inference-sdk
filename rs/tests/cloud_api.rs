@@ -1,10 +1,9 @@
 use nearai_inference_sdk::{
-    find_model_attestation_for_signature, find_model_attestations_for_signature, ApiError,
-    ApiResource, AttestationClient, CompletionSignature, CompletionSignatureKind,
-    DeploymentProvenanceStatus, GatewayAttestationFetchOptions, GpuEvidenceStatus,
-    MeasuredDeployment, ModelMetadata, RuntimeMeasurements, SigningAlgo, SigningIdentity,
-    TcbStatus, VerifiedAttestationEvidence, VerifiedModelAttestation,
-    supports_near_model_attestation,
+    find_model_attestation_for_signature, find_model_attestations_for_signature,
+    supports_near_model_attestation, ApiError, ApiResource, AttestationClient, CompletionSignature,
+    CompletionSignatureKind, DeploymentProvenanceStatus, GatewayAttestationFetchOptions,
+    GpuEvidenceStatus, MeasuredDeployment, ModelMetadata, RuntimeMeasurements, SigningAlgo,
+    SigningIdentity, TcbStatus, VerifiedAttestationEvidence, VerifiedModelAttestation,
 };
 use serde_json::json;
 use std::sync::Once;
@@ -902,7 +901,7 @@ fn supports_near_model_attestation_matches_inference_client_gate() {
 }
 
 #[tokio::test]
-async fn client_maps_provider_503_for_unsupported_model_attestation() {
+async fn client_keeps_provider_503_from_attestation_reports_retryable() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/attestation/report"))
@@ -921,6 +920,13 @@ async fn client_maps_provider_503_for_unsupported_model_attestation() {
         .fetch_model_attestations("openai/gpt-5", None, None)
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "api.model_attestation_unsupported");
-    assert!(!error.retryable());
+    assert_eq!(error.code(), "api.http_status");
+    assert!(matches!(
+        error,
+        ApiError::HttpStatus {
+            resource: ApiResource::ModelAttestation,
+            status: 503,
+        }
+    ));
+    assert!(error.retryable());
 }

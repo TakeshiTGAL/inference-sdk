@@ -1205,29 +1205,28 @@ describe('AttestationClient', () => {
       });
     });
 
-    test('maps a provider 503 for unsupported model attestation to a non-retryable code', async () => {
-      const api = cloudFor(() =>
-        new Response(
-          JSON.stringify({
-            error: {
-              message:
-                'Provider error: No provider found that supports attestation reports for model: openai/gpt-5',
-              type: 'provider_error',
-            },
-          }),
-          { status: 503 },
-        ),
+    test('keeps a provider 503 from attestation reports as a retryable HTTP status', async () => {
+      const api = cloudFor(
+        () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                message:
+                  'Provider error: No provider found that supports attestation reports for model: openai/gpt-5',
+                type: 'provider_error',
+              },
+            }),
+            { status: 503 },
+          ),
       );
 
       await expect(
         api.client.fetchModelAttestations({ model: 'openai/gpt-5' }),
       ).rejects.toMatchObject({
         failure: {
-          code: 'api.model_attestation_unsupported',
-          details: {
-            providerMessage:
-              'Provider error: No provider found that supports attestation reports for model: openai/gpt-5',
-          },
+          code: 'api.http_status',
+          details: { resource: 'model_attestation', status: 503 },
+          retryable: true,
         },
       });
     });

@@ -84,10 +84,6 @@ export type ApiFailure =
       code: 'api.model_attestation_signer_not_found';
     }
   | {
-      code: 'api.model_attestation_unsupported';
-      details: { providerMessage: string };
-    }
-  | {
       code: 'api.completion_signature_unavailable';
       details: { providerErrorCode: string; providerMessage: string };
     };
@@ -544,8 +540,6 @@ function formatFailureMessage(failure: SdkFailure): string {
       return `[${failure.code}] Cloud API returned ${failure.details.matchingCount} model attestations for the requested signer (${failure.details.totalCount} total)`;
     case 'api.model_attestation_signer_not_found':
       return `[${failure.code}] Cloud API returned no model attestation for the requested signer`;
-    case 'api.model_attestation_unsupported':
-      return `[${failure.code}] This model does not publish NEAR model attestation (${failure.details.providerMessage})`;
     case 'api.completion_signature_unavailable':
       return `[${failure.code}] Cloud API did not provide a completion signature (${failure.details.providerErrorCode}): ${failure.details.providerMessage}`;
     case 'quote.collateral_unavailable':

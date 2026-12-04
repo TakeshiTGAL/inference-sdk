@@ -438,47 +438,6 @@ export function supportsNearModelAttestation(metadata: ModelMetadata): boolean {
   return metadata.providerType === 'vllm' && metadata.attestationSupported;
 }
 
-function mapModelAttestationUnsupportedHttpFailure({
-  response,
-  resource,
-  body,
-}: {
-  readonly response: Response;
-  readonly resource: ApiResource;
-  readonly body: string;
-}): ApiError | undefined {
-  if (resource !== 'model_attestation' || response.status !== 503) {
-    return undefined;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return undefined;
-  }
-  if (
-    parsed === null ||
-    typeof parsed !== 'object' ||
-    !('error' in parsed) ||
-    typeof (parsed as { error: unknown }).error !== 'object' ||
-    (parsed as { error: unknown }).error === null
-  ) {
-    return undefined;
-  }
-  const error = (parsed as { error: Record<string, unknown> }).error;
-  if (error.type !== 'provider_error') {
-    return undefined;
-  }
-  const message = typeof error.message === 'string' ? error.message : '';
-  if (!message.includes('attestation reports')) {
-    return undefined;
-  }
-  return new ApiError({
-    code: 'api.model_attestation_unsupported',
-    details: { providerMessage: message },
-  });
-}
-
 export async function readCloudApiJson({
   response,
   resource,
@@ -497,14 +456,6 @@ export async function readCloudApiJson({
     );
   }
   if (!response.ok) {
-    const unsupported = mapModelAttestationUnsupportedHttpFailure({
-      response,
-      resource,
-      body,
-    });
-    if (unsupported !== undefined) {
-      throw unsupported;
-    }
     throw new ApiError({
       code: 'api.http_status',
       details: { resource, status: response.status },
